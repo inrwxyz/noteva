@@ -10,9 +10,11 @@ desktop.ini
 *.dll
 *.pdb
 
-# Vault data, local config & secrets
+# Vault data, backups, local config & secrets
 vault/
 *.vault
+*.noteva
+*.vellum
 config.json
 .env
 *.env
