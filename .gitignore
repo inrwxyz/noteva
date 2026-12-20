@@ -1,0 +1,30 @@
+# Local agent instructions & OS files
+AGENTS.md
+desktop.ini
+
+# Build outputs
+/target/
+/dist/
+/out/
+*.exe
+*.dll
+*.pdb
+
+# Vault data, local config & secrets
+vault/
+*.vault
+config.json
+.env
+*.env
+*.key
+*.pem
+*.jks
+*.keystore
+
+# Editor / OS temp
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
