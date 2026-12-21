@@ -1,3 +1,4 @@
+use crate::core::atomic::{write_atomic, write_atomic_with_prev};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
@@ -98,29 +99,29 @@ pub fn decrypt_bytes_with_key(key: &[u8; 32], blob: &[u8]) -> Result<Zeroizing<V
     Ok(Zeroizing::new(plain))
 }
 
-fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ArchiveItem>) {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in rd.flatten() {
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ArchiveItem>) -> Result<(), String> {
+    let rd = fs::read_dir(dir).map_err(|e| format!("Cannot read {}: {e}", dir.display()))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("Directory entry error: {e}"))?;
         let p = entry.path();
         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name == ".git" || name == ".trash" {
+        if name == ".git" || name == ".trash" || name.ends_with(".tmp") || name.ends_with(".rekey.bak") {
             continue;
         }
         if p.is_dir() {
-            collect_files(root, &p, out);
+            collect_files(root, &p, out)?;
         } else if p.is_file() {
-            if let Ok(rel) = p.strip_prefix(root) {
-                if let Ok(bytes) = fs::read(&p) {
-                    out.push(ArchiveItem {
-                        rel_path: rel.to_string_lossy().replace('\\', "/"),
-                        data_b64: b64_encode(&bytes),
-                    });
-                }
-            }
+            let rel = p
+                .strip_prefix(root)
+                .map_err(|e| format!("Path error for {}: {e}", p.display()))?;
+            let bytes = fs::read(&p).map_err(|e| format!("Cannot read {}: {e}", p.display()))?;
+            out.push(ArchiveItem {
+                rel_path: rel.to_string_lossy().replace('\\', "/"),
+                data_b64: b64_encode(&bytes),
+            });
         }
     }
+    Ok(())
 }
 
 pub fn export_encrypted_backup(
@@ -132,7 +133,7 @@ pub fn export_encrypted_backup(
         return Err("Passphrase must be at least 4 characters".to_string());
     }
     let mut items = Vec::new();
-    collect_files(source_dir, source_dir, &mut items);
+    collect_files(source_dir, source_dir, &mut items)?;
     let count = items.len();
     let payload = serde_json::to_vec(&ArchiveBundle { version: 1, items })
         .map_err(|e| e.to_string())?;
@@ -154,9 +155,11 @@ pub fn export_encrypted_backup(
     blob.extend_from_slice(&ciphertext);
 
     if let Some(parent) = dest_file.parent() {
-        let _ = fs::create_dir_all(parent);
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
     }
-    fs::write(dest_file, blob).map_err(|e| e.to_string())?;
+    write_atomic_with_prev(dest_file, &blob)?;
     Ok(count)
 }
 
@@ -191,10 +194,10 @@ pub fn restore_encrypted_backup(
         }
         let target: PathBuf = dest_vault_dir.join(rel);
         if let Some(parent) = target.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let data = b64_decode(&item.data_b64)?;
-        fs::write(&target, data).map_err(|e| e.to_string())?;
+        write_atomic(&target, &data)?;
         restored += 1;
     }
     Ok(restored)
@@ -290,10 +293,23 @@ mod tests {
         assert_eq!(n, 1);
         assert!(restore_encrypted_backup(&bak, &dst, "wrong-pass").is_err());
 
+        // Second export preserves the prior verified archive as backup.prev.noteva.
+        fs::write(src.join("books").join("life").join("01.md"), "Updated chapter").unwrap();
+        let n2 = export_encrypted_backup(&src, &bak, "my-pass-99").expect("export 2");
+        assert_eq!(n2, 1);
+        let prev = root.join("backup.prev.noteva");
+        assert!(prev.is_file());
+
         let m = restore_encrypted_backup(&bak, &dst, "my-pass-99").expect("restore");
         assert_eq!(m, 1);
         let text = fs::read_to_string(dst.join("books").join("life").join("01.md")).unwrap();
-        assert_eq!(text, "Hello ==world== [[02]]");
+        assert_eq!(text, "Updated chapter");
+        let dst_prev = root.join("dst_prev");
+        assert_eq!(restore_encrypted_backup(&prev, &dst_prev, "my-pass-99").unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(dst_prev.join("books").join("life").join("01.md")).unwrap(),
+            "Hello ==world== [[02]]"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

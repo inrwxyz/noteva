@@ -521,13 +521,26 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 d2d.fill_rounded(cp_r.x, cp_r.y, cp_r.w, cp_r.h, 2.0, t.control_bg);
                 d2d.fill_rounded(cl_r.x, cl_r.y, cl_r.w, cl_r.h, 2.0, t.control_bg);
                 d2d.draw_ui_text("Backup Encrypted", enc_r.x, enc_r.y, enc_r.w, enc_r.h, 10.8, t.text_bright, false, TextAlign::Center, true);
-                d2d.draw_ui_text("Copy Vault", cp_r.x, cp_r.y, cp_r.w, cp_r.h, 10.8, t.text_muted, false, TextAlign::Center, true);
+                d2d.draw_ui_text("Copy Plain", cp_r.x, cp_r.y, cp_r.w, cp_r.h, 10.8, t.text_muted, false, TextAlign::Center, true);
                 d2d.draw_ui_text("Clear", cl_r.x, cl_r.y, cl_r.w, cl_r.h, 10.8, t.text_dim, false, TextAlign::Center, true);
                 push_clipped(st, clip, enc_r, HitAction::BackupGDriveNow(true));
                 push_clipped(st, clip, cp_r, HitAction::BackupGDriveNow(false));
                 push_clipped(st, clip, cl_r, HitAction::ClearGDriveFolder);
+                y += 30.0;
+                d2d.draw_ui_text(
+                    "Copy Plain is unencrypted. Auto backup on close only runs encrypted while unlocked.",
+                    cx,
+                    y,
+                    cw,
+                    15.0,
+                    9.8,
+                    t.text_dim,
+                    false,
+                    TextAlign::Left,
+                    true,
+                );
             }
-            y += 40.0;
+            y += 26.0;
             d2d.draw_line(cx, y, cx + cw, y, t.divider, 1.0);
             y += 14.0;
 

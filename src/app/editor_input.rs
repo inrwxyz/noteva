@@ -1,0 +1,219 @@
+use super::*;
+
+pub(crate) fn replace_selection(ctx: &mut AppCtx, insert: &str) {
+    ctx.st.push_undo();
+    let (a, b) = if ctx.st.caret < ctx.st.sel_anchor {
+        (ctx.st.caret, ctx.st.sel_anchor)
+    } else {
+        (ctx.st.sel_anchor, ctx.st.caret)
+    };
+    let ba = char_to_byte(&ctx.st.editor_text, a);
+    let bb = char_to_byte(&ctx.st.editor_text, b);
+    ctx.st.editor_text.replace_range(ba..bb, insert);
+    let next = a + insert.chars().count();
+    ctx.st.caret = next;
+    ctx.st.sel_anchor = next;
+    ctx.st.editor_dirty = true;
+    ctx.st.last_edit_at = Some(Instant::now());
+    ctx.st.caret_blink_at = Instant::now();
+}
+
+pub(crate) fn wrap_selection(ctx: &mut AppCtx, before: &str, after: &str) {
+    ctx.st.push_undo();
+    let (a, b) = if ctx.st.caret < ctx.st.sel_anchor {
+        (ctx.st.caret, ctx.st.sel_anchor)
+    } else {
+        (ctx.st.sel_anchor, ctx.st.caret)
+    };
+    let ba = char_to_byte(&ctx.st.editor_text, a);
+    let bb = char_to_byte(&ctx.st.editor_text, b);
+    let inner = if a == b { "text".to_string() } else { ctx.st.editor_text[ba..bb].to_string() };
+    let wrapped = format!("{before}{inner}{after}");
+    ctx.st.editor_text.replace_range(ba..bb, &wrapped);
+    ctx.st.caret = a + before.chars().count() + inner.chars().count();
+    ctx.st.sel_anchor = a + before.chars().count();
+    ctx.st.editor_dirty = true;
+    ctx.st.last_edit_at = Some(Instant::now());
+}
+
+pub(crate) fn prefix_current_line(ctx: &mut AppCtx, prefix: &str) {
+    ctx.st.push_undo();
+    let bpos = char_to_byte(&ctx.st.editor_text, ctx.st.caret);
+    let ls = ctx.st.editor_text[..bpos].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    ctx.st.editor_text.insert_str(ls, prefix);
+    let delta = prefix.chars().count();
+    ctx.st.caret += delta;
+    ctx.st.sel_anchor = ctx.st.caret;
+    ctx.st.editor_dirty = true;
+    ctx.st.last_edit_at = Some(Instant::now());
+}
+
+pub(crate) fn handle_smart_enter(ctx: &mut AppCtx) {
+    let bpos = char_to_byte(&ctx.st.editor_text, ctx.st.caret);
+    let ls = ctx.st.editor_text[..bpos].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line = ctx.st.editor_text[ls..bpos].to_string();
+    if let Some(next_prefix) = list_continuation(&line) {
+        if next_prefix.is_empty() {
+            // Empty list marker: clear the marker instead of nesting another blank bullet.
+            ctx.st.push_undo();
+            ctx.st.editor_text.replace_range(ls..bpos, "");
+            ctx.st.caret = ctx.st.editor_text[..ls].chars().count();
+            ctx.st.sel_anchor = ctx.st.caret;
+            ctx.st.editor_dirty = true;
+            ctx.st.last_edit_at = Some(Instant::now());
+            return;
+        }
+        replace_selection(ctx, &format!("\n{next_prefix}"));
+        return;
+    }
+    replace_selection(ctx, "\n");
+}
+
+pub(crate) fn handle_smart_tab(ctx: &mut AppCtx) {
+    if ctx.st.cfg.spellcheck_enabled {
+        ctx.st.spell.refresh(&ctx.st.editor_text, true);
+        if let Some(err) = ctx.st.spell.error_at_char(ctx.st.caret).cloned() {
+            if let Some(first) = ctx.st.spell.suggestions(&err.word, 1).into_iter().next() {
+                replace_char_range(ctx, err.start_char, err.len_char, &first);
+                return;
+            }
+        }
+    }
+    if ctx.st.cfg.templates_enabled {
+        if let Some(ghost) = ctx.st.active_ghost {
+            replace_selection(ctx, ghost);
+            return;
+        }
+    }
+    replace_selection(ctx, "  ");
+}
+
+pub(crate) fn commit_title_edit(ctx: &mut AppCtx) {
+    let new_title = ctx.st.title_edit_text.trim().to_string();
+    ctx.st.input_focus = InputFocus::Editor;
+    ctx.st.caret_blink_at = Instant::now();
+    let Some(ap) = ctx.st.active_note.clone() else {
+        return;
+    };
+    let cur_title = ctx
+        .st
+        .active_note_entry()
+        .map(|n| n.title.clone())
+        .unwrap_or_default();
+    if new_title.is_empty() || new_title == cur_title {
+        return;
+    }
+    if ctx.st.editor_dirty {
+        save_active(ctx, false);
+    }
+    match ctx.st.vault.rename_note(&ap, &new_title, &ctx.st.book_keys) {
+        Ok(new_p) => {
+            ctx.st.active_note = Some(new_p.clone());
+            ctx.st.cfg.last_note_path = Some(new_p.clone());
+            ctx.st.cfg.save();
+            if let Ok(t) = ctx.st.vault.read_note_with_keys(&new_p, &ctx.st.book_keys) {
+                ctx.st.editor_text = t;
+                let max_c = ctx.st.editor_text.chars().count();
+                ctx.st.caret = ctx.st.caret.min(max_c);
+                ctx.st.sel_anchor = ctx.st.caret;
+            }
+            ctx.st.sync_dirty = true;
+            ctx.st.show_toast("Renamed");
+            sync_discord(ctx);
+        }
+        Err(e) => ctx.st.show_toast(e),
+    }
+}
+
+pub(crate) fn is_supported_image_ext(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "bmp")
+    )
+}
+
+pub(crate) fn insert_image_tag_at_caret(ctx: &mut AppCtx, name: &str) -> usize {
+    let cb = char_to_byte(&ctx.st.editor_text, ctx.st.caret);
+    let prefix = if cb == 0 || ctx.st.editor_text[..cb].ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let snippet = format!("{prefix}![[{name}]]\n");
+    replace_selection(ctx, &snippet);
+    let after = char_to_byte(&ctx.st.editor_text, ctx.st.caret);
+    let before = &ctx.st.editor_text[..after.min(ctx.st.editor_text.len())];
+    before.lines().count().max(1)
+}
+
+pub(crate) fn handle_dropped_files(ctx: &mut AppCtx, paths: Vec<PathBuf>, drop_x: f32, drop_y: f32) {
+    if ctx.st.locked {
+        ctx.st.show_toast("Unlock Noteva first");
+        return;
+    }
+    let Some(ap) = ctx.st.active_note.clone() else {
+        ctx.st.show_toast("Open a note first to pin screenshots");
+        return;
+    };
+    let images: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file() && is_supported_image_ext(p)).collect();
+    if images.is_empty() {
+        ctx.st.show_toast("Drop PNG, JPG, WEBP, or BMP images");
+        return;
+    }
+    // Snap insertion to the dropped line when dragging directly over the editor canvas.
+    if ctx.st.view == View::Write && ctx.st.editor_mode == EditorMode::Write && ctx.st.editor_rect.contains(drop_x, drop_y) {
+        let hit = hit_test_editor(&mut ctx.d2d, &ctx.st, drop_x, drop_y);
+        let bpos = char_to_byte(&ctx.st.editor_text, hit);
+        let le = ctx.st.editor_text[bpos..]
+            .find('\n')
+            .map(|i| bpos + i)
+            .unwrap_or(ctx.st.editor_text.len());
+        let line_end_char = ctx.st.editor_text[..le].chars().count();
+        ctx.st.caret = line_end_char;
+        ctx.st.sel_anchor = line_end_char;
+        ctx.st.input_focus = InputFocus::Editor;
+    }
+
+    let mut pinned = 0usize;
+    let mut last_name = String::new();
+    let mut last_line = 1usize;
+    let mut last_err: Option<String> = None;
+    for img in images {
+        match ctx.st.vault.attach_image_for_note(Some(&ap), &img, &ctx.st.book_keys) {
+            Ok(name) => {
+                ctx.st.image_cache.clear();
+                last_line = insert_image_tag_at_caret(ctx, &name);
+                last_name = name;
+                pinned += 1;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if pinned > 0 {
+        save_active(ctx, false);
+        if pinned == 1 {
+            ctx.st.show_toast(format!("Pinned {last_name} at line {last_line}"));
+        } else {
+            ctx.st.show_toast(format!("Pinned {pinned} images"));
+        }
+    } else if let Some(e) = last_err {
+        ctx.st.show_toast(e);
+    }
+}
+
+pub(crate) fn replace_char_range(ctx: &mut AppCtx, start_char: usize, len_char: usize, repl: &str) {
+    ctx.st.push_undo();
+    let ba = char_to_byte(&ctx.st.editor_text, start_char);
+    let bb = char_to_byte(&ctx.st.editor_text, start_char + len_char);
+    ctx.st.editor_text.replace_range(ba..bb, repl);
+    let next = start_char + repl.chars().count();
+    ctx.st.caret = next;
+    ctx.st.sel_anchor = next;
+    ctx.st.editor_dirty = true;
+    ctx.st.last_edit_at = Some(Instant::now());
+    ctx.st.caret_blink_at = Instant::now();
+}
+

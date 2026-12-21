@@ -1,3 +1,4 @@
+use crate::core::atomic::write_atomic;
 use crate::core::crypto::export_encrypted_backup;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,7 @@ pub enum SyncJob {
         gdrive_dir: PathBuf,
         archive_name: String,
         passphrase: Option<String>,
+        allow_plain: bool,
     },
 }
 
@@ -93,11 +95,12 @@ fn probe_github() -> GitHubProbe {
     }
 }
 
-fn ensure_vault_gitignore(vault_dir: &Path) {
+fn ensure_vault_gitignore(vault_dir: &Path) -> Result<(), String> {
     let p = vault_dir.join(".gitignore");
     if !p.exists() {
-        let _ = fs::write(p, ".trash/\n*.tmp\n");
+        write_atomic(&p, b".trash/\n*.tmp\n*.rekeybak.tmp\n")?;
     }
+    Ok(())
 }
 
 fn sync_github_vault(vault_dir: &Path, repo: &str, expected_account: &str) -> Result<String, String> {
@@ -117,7 +120,7 @@ fn sync_github_vault(vault_dir: &Path, repo: &str, expected_account: &str) -> Re
         }
     }
 
-    ensure_vault_gitignore(vault_dir);
+    ensure_vault_gitignore(vault_dir)?;
     if !vault_dir.join(".git").exists() {
         run_hidden("git", &["init", "-b", "main"], Some(vault_dir))?;
     }
@@ -150,14 +153,15 @@ fn copy_vault_plain(src: &Path, dst: &Path) -> Result<usize, String> {
         let from = entry.path();
         let name = entry.file_name();
         let nstr = name.to_string_lossy();
-        if nstr == ".git" || nstr == ".trash" {
+        if nstr == ".git" || nstr == ".trash" || nstr.ends_with(".tmp") || nstr.ends_with(".rekeybak.tmp") {
             continue;
         }
         let to = dst.join(name);
         if from.is_dir() {
             count += copy_vault_plain(&from, &to)?;
         } else if from.is_file() {
-            fs::copy(&from, &to).map_err(|e| e.to_string())?;
+            let bytes = fs::read(&from).map_err(|e| e.to_string())?;
+            write_atomic(&to, &bytes)?;
             count += 1;
         }
     }
@@ -169,6 +173,7 @@ fn backup_to_gdrive(
     gdrive_dir: &Path,
     archive_name: &str,
     passphrase: Option<&str>,
+    allow_plain: bool,
 ) -> Result<String, String> {
     if !gdrive_dir.is_dir() {
         fs::create_dir_all(gdrive_dir).map_err(|e| format!("Backup folder unavailable: {e}"))?;
@@ -182,10 +187,12 @@ fn backup_to_gdrive(
         let dest = gdrive_dir.join(safe_name);
         let n = export_encrypted_backup(source_dir, &dest, pass)?;
         Ok(format!("Backed up {n} files (encrypted) to Drive folder"))
-    } else {
+    } else if allow_plain {
         let dest = gdrive_dir.join("Noteva-Sync");
         let n = copy_vault_plain(source_dir, &dest)?;
-        Ok(format!("Copied {n} files to backup folder"))
+        Ok(format!("Copied {n} files (unencrypted) to backup folder"))
+    } else {
+        Ok("Skipped auto backup (unlock Noteva to encrypt)".to_string())
     }
 }
 
@@ -213,12 +220,14 @@ impl SyncWorker {
                         gdrive_dir,
                         archive_name,
                         passphrase,
+                        allow_plain,
                     } => {
                         let res = backup_to_gdrive(
                             &source_dir,
                             &gdrive_dir,
                             &archive_name,
                             passphrase.as_deref(),
+                            allow_plain,
                         );
                         let _ = ev_tx.send(SyncEvent::Done(res));
                     }
@@ -231,5 +240,45 @@ impl SyncWorker {
 
     pub fn send(&self, job: SyncJob) {
         let _ = self.tx.send(job);
+    }
+
+    /// Waits for a `SyncEvent::Done` result within `timeout`, ignoring earlier probe results.
+    pub fn wait_done(&self, timeout: std::time::Duration) -> Option<Result<String, String>> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let rem = deadline.saturating_duration_since(std::time::Instant::now());
+            if rem.is_zero() {
+                return None;
+            }
+            match self.rx.recv_timeout(rem) {
+                Ok(SyncEvent::Done(res)) => return Some(res),
+                Ok(SyncEvent::ProbeResult(_)) => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gdrive_backup_skips_plaintext_when_not_allowed() {
+        let root = std::env::temp_dir().join(format!("noteva_sync_test_{}", std::process::id()));
+        let src = root.join("vault");
+        let dst = root.join("drive");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("secret.md"), "private note").unwrap();
+
+        let msg = backup_to_gdrive(&src, &dst, "noteva-vault-backup.noteva", None, false).unwrap();
+        assert!(msg.contains("Skipped"));
+        assert!(!dst.join("Noteva-Sync").exists());
+
+        let msg_plain = backup_to_gdrive(&src, &dst, "noteva-vault", None, true).unwrap();
+        assert!(msg_plain.contains("unencrypted"));
+        assert!(dst.join("Noteva-Sync").join("secret.md").is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 }

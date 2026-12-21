@@ -77,12 +77,14 @@ jobs:
           ### Downloads
           - **Windows Installer:** `Noteva-__VER__-Setup.exe` (native Rust, Win32, Direct2D, and DirectWrite)
 
-          ### Highlights
-          - Offline Markdown vault (`Documents\Noteva`) for books, chapters, daily journals, stories, scripts, and notes with recoverable `.trash/`.
-          - Write/Read modes with inline chapter renaming, outline, spellcheck, IME, RTL text, templates, and drag-and-drop image attachments (`![[filename]]`).
-          - Whiteboard canvas (Pen, partial Eraser, Line, Box, Undo/Redo) and clickable `[[wikilink]]` Connectors Graph.
-          - 14 themes, 4 background styles, 8 fonts, Focus Mode (`F11`), App Lock, optional per-book `AES-256-GCM` encryption, `.noteva` backups, Google Drive backup folder support, and optional GitHub CLI sync.
-          - Optional Windows SMTC music playback bar and local Discord Rich Presence.
+          ### Changes
+          - Added atomic temp-file-and-rename writes (`src/core/atomic.rs`) and `.prev.noteva` rolling backup preservation for encrypted vault archives.
+          - Updated `encrypt_book` and `remove_book_encryption` to commit `meta.json` atomically before deleting source files.
+          - Updated `rekey_all_encrypted_books` to stage temp blobs, retain rollback backups until `meta.json` commits, and clean up afterwards.
+          - Fixed `open_note` so read errors leave the current note untouched instead of loading an empty editable buffer.
+          - Prevented silent unencrypted Drive auto-backups on exit when locked, labeled manual plain copies `Copy Plain`, and waited properly for `SyncEvent::Done` on close (`20s`).
+          - Rejected unreadable files during encrypted backup collection instead of skipping them silently.
+          - Split `src/main.rs` into focused feature modules under `src/app/` and added the GPL-3.0 `LICENSE`.
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
           $existing = gh release view $tag --json tagName 2>$null

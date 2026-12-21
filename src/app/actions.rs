@@ -1,0 +1,618 @@
+use super::*;
+
+pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
+    ctx.st.ctx_menu = None;
+    ctx.st.touch_activity();
+    match act {
+        HitAction::NavHome => {
+            ctx.st.home_anim_start = Some(Instant::now());
+            ctx.st.focus_mode = false;
+            ctx.st.view = View::Home;
+            ctx.st.input_focus = InputFocus::None;
+        }
+        HitAction::NavWrite => {
+            ctx.st.view = View::Write;
+            ctx.st.input_focus = InputFocus::Editor;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::NavBooks => {
+            ctx.st.view = View::Books;
+            ctx.st.focus_mode = false;
+            ctx.st.scroll_list = 0.0;
+        }
+        HitAction::NavJournal => {
+            ctx.st.view = View::Journal;
+            ctx.st.focus_mode = false;
+            ctx.st.scroll_list = 0.0;
+        }
+        HitAction::NavBoard => {
+            ctx.st.view = View::Board;
+            ctx.st.focus_mode = false;
+        }
+        HitAction::NavSettings => {
+            if ctx.st.view == View::Settings {
+                ctx.st.view = ctx.st.prev_view;
+            } else {
+                ctx.st.prev_view = ctx.st.view;
+                ctx.st.view = View::Settings;
+            }
+            ctx.st.focus_mode = false;
+            ctx.st.scroll_settings = 0.0;
+        }
+        HitAction::ToggleFocus => {
+            ctx.st.focus_mode = !ctx.st.focus_mode;
+            if ctx.st.focus_mode {
+                ctx.st.view = View::Write;
+                ctx.st.input_focus = InputFocus::Editor;
+            }
+        }
+        HitAction::ToggleSmtcPlay => ctx.st.smtc.send(MediaCmd::TogglePlayPause),
+        HitAction::SmtcPrev => ctx.st.smtc.send(MediaCmd::Prev),
+        HitAction::SmtcNext => ctx.st.smtc.send(MediaCmd::Next),
+        HitAction::WinMinimize => unsafe { let _ = ShowWindow(ctx.hwnd, SW_MINIMIZE); },
+        HitAction::WinMaximize => unsafe {
+            let _ = ShowWindow(ctx.hwnd, if IsZoomed(ctx.hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+        },
+        HitAction::WinClose => unsafe { let _ = DestroyWindow(ctx.hwnd); },
+        HitAction::OpenNote(p) => open_note(ctx, p),
+        HitAction::OpenBook(slug) => {
+            if ctx.st.vault.is_book_encrypted(&slug) && !ctx.st.book_keys.contains_key(&slug) {
+                if let Some(pass) = ctx.st.session_passphrase.clone() {
+                    if let Ok(key) = ctx.st.vault.derive_book_key(&slug, &pass) {
+                        if ctx.st.vault.verify_book_key(&slug, &key).is_ok() {
+                            ctx.st.book_keys.insert(slug.clone(), key);
+                            ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                        }
+                    }
+                }
+            }
+            if let Some(n) = ctx.st.vault.notes.iter().find(|n| n.book_slug == slug).cloned() {
+                open_note(ctx, n.path);
+            } else {
+                ctx.st.show_toast("Book has no chapters yet");
+            }
+        }
+        HitAction::SetBookCover(slug) => {
+            if let Some(img) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                match ctx.st.vault.set_book_cover(&slug, &img) {
+                    Ok(()) => {
+                        ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                        preload_covers(&ctx.d2d, &mut ctx.st);
+                        ctx.st.show_toast("Cover updated");
+                    }
+                    Err(e) => ctx.st.show_toast(e),
+                }
+            }
+        }
+        HitAction::PromptNewBook => open_modal(ctx, ModalKind::NewBook, ""),
+        HitAction::PromptNewChapter(slug) => open_modal(ctx, ModalKind::NewChapter(slug), ""),
+        HitAction::PromptNewStory => open_modal(ctx, ModalKind::NewStory, ""),
+        HitAction::PromptNewScript => open_modal(ctx, ModalKind::NewScript, ""),
+        HitAction::PromptNewDocument => open_modal(ctx, ModalKind::NewDocument, ""),
+        HitAction::NewTodayJournal => match ctx.st.vault.create_today_journal(ctx.st.cfg.templates_enabled) {
+            Ok(p) => {
+                ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                open_note(ctx, p);
+            }
+            Err(e) => ctx.st.show_toast(e),
+        },
+        HitAction::PromptRenameBook(slug) => {
+            let cur = ctx.st.vault.read_book_meta(&slug).title;
+            open_modal(ctx, ModalKind::RenameBook(slug), &cur);
+        }
+        HitAction::PromptRenameNote(p) => {
+            let cur = ctx.st.vault.notes.iter().find(|n| n.path == p).map(|n| n.title.clone()).unwrap_or_default();
+            open_modal(ctx, ModalKind::RenameNote(p), &cur);
+        }
+        HitAction::PromptDeleteBook(slug, title) => open_modal(ctx, ModalKind::ConfirmDeleteBook(slug, title), ""),
+        HitAction::PromptDeleteNote(p, title) => open_modal(ctx, ModalKind::ConfirmDeleteNote(p, title), ""),
+        HitAction::ToggleNoteDone(p) => {
+            if ctx.st.active_note.as_ref() == Some(&p) && ctx.st.editor_dirty {
+                save_active(ctx, false);
+            }
+            match ctx.st.vault.toggle_note_done(&p, &ctx.st.book_keys) {
+                Ok(done) => {
+                    if ctx.st.active_note.as_ref() == Some(&p) {
+                        if let Ok(t) = ctx.st.vault.read_note_with_keys(&p, &ctx.st.book_keys) {
+                            ctx.st.editor_text = t;
+                        }
+                    }
+                    ctx.st.sync_dirty = true;
+                    ctx.st.show_toast(if done { "Marked as Done" } else { "Marked as Draft" });
+                }
+                Err(e) => ctx.st.show_toast(e),
+            }
+        }
+        HitAction::ToggleBookSync(slug) => match ctx.st.vault.toggle_book_sync(&slug) {
+            Ok(on) => {
+                ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                ctx.st.show_toast(if on { "Book sync badge enabled" } else { "Book sync badge off" });
+            }
+            Err(e) => ctx.st.show_toast(e),
+        },
+        HitAction::PromptEncryptBook(slug) => {
+            if let Some(pass) = ctx.st.session_passphrase.clone() {
+                if ctx.st.editor_dirty {
+                    save_active(ctx, false);
+                }
+                match ctx.st.vault.encrypt_book(&slug, &pass) {
+                    Ok(key) => {
+                        ctx.st.book_keys.insert(slug.clone(), key);
+                        ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                        ctx.st.image_cache.clear();
+                        if let Some(ap) = ctx.st.active_note.clone() {
+                            if let Some(n) = ctx.st.vault.notes.iter().find(|x| x.book_slug == slug && x.path.with_extension("") == ap.with_extension("")).cloned() {
+                                ctx.st.active_note = Some(n.path);
+                            }
+                        }
+                        ctx.st.sync_dirty = true;
+                        ctx.st.show_toast("Book encrypted (AES-256-GCM)");
+                    }
+                    Err(e) => ctx.st.show_toast(e),
+                }
+            } else {
+                open_modal(ctx, ModalKind::EncryptBook(slug), "");
+            }
+        }
+        HitAction::PromptUnlockBook(slug) => open_modal(ctx, ModalKind::UnlockBook(slug), ""),
+        HitAction::LockBookNow(slug) => {
+            if ctx.st.editor_dirty {
+                save_active(ctx, false);
+            }
+            ctx.st.book_keys.remove(&slug);
+            ctx.st.image_cache.clear();
+            if ctx.st.active_note_entry().map(|n| n.book_slug == slug).unwrap_or(false) {
+                ctx.st.editor_text.clear();
+                ctx.st.undo_stack.clear();
+                ctx.st.redo_stack.clear();
+            }
+            ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+            ctx.st.show_toast("Book locked");
+        }
+        HitAction::PromptRemoveBookEncryption(slug) => open_modal(ctx, ModalKind::RemoveBookEncryption(slug), ""),
+        HitAction::PromptBackupBook(slug) => open_modal(ctx, ModalKind::ExportBookBackup(slug), ""),
+        HitAction::OpenBookMenu(slug, mx, my) => {
+            ctx.st.ctx_menu = Some((mx, my, ContextMenuKind::Book(slug)));
+        }
+        HitAction::OpenNoteMenu(p, mx, my) => {
+            ctx.st.ctx_menu = Some((mx, my, ContextMenuKind::Note(p)));
+        }
+        HitAction::SetEditorMode(m) => {
+            ctx.st.editor_mode = m;
+            ctx.st.editor_scroll = 0.0;
+        }
+        HitAction::SetSideTab(tab) => ctx.st.side_tab = tab,
+        HitAction::FormatBold => wrap_selection(ctx, "**", "**"),
+        HitAction::FormatItalic => wrap_selection(ctx, "*", "*"),
+        HitAction::FormatHighlight => wrap_selection(ctx, "==", "=="),
+        HitAction::FormatH1 => prefix_current_line(ctx, "# "),
+        HitAction::FormatH2 => prefix_current_line(ctx, "## "),
+        HitAction::FormatQuote => prefix_current_line(ctx, "> "),
+        HitAction::FormatBullet => prefix_current_line(ctx, "- "),
+        HitAction::FormatNumbered => prefix_current_line(ctx, "1. "),
+        HitAction::FormatCheck => prefix_current_line(ctx, "- [ ] "),
+        HitAction::InsertDivider => replace_selection(ctx, "\n---\n"),
+        HitAction::InsertDate => replace_selection(ctx, &now_stamp()),
+        HitAction::InsertLink => wrap_selection(ctx, "[[", "]]"),
+        HitAction::AttachImage => {
+            if let Some(img) = rfd::FileDialog::new()
+                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
+                .pick_file()
+            {
+                let ap = ctx.st.active_note.clone();
+                match ctx.st.vault.attach_image_for_note(ap.as_deref(), &img, &ctx.st.book_keys) {
+                    Ok(name) => {
+                        ctx.st.image_cache.clear();
+                        let snippet = format!("\n![[{name}]]\n");
+                        replace_selection(ctx, &snippet);
+                        save_active(ctx, false);
+                        ctx.st.show_toast(format!("Tagged {name}"));
+                    }
+                    Err(e) => ctx.st.show_toast(e),
+                }
+            }
+        }
+        HitAction::TagAttachmentAtCaret(name) => {
+            let snippet = format!("\n![[{name}]]\n");
+            replace_selection(ctx, &snippet);
+            save_active(ctx, false);
+            ctx.st.show_toast(format!("Tagged {name} here"));
+        }
+        HitAction::RemoveAttachmentTag(name) => {
+            let pat = format!("![[{name}]]");
+            if ctx.st.editor_text.contains(&pat) {
+                ctx.st.push_undo();
+                ctx.st.editor_text = ctx
+                    .st
+                    .editor_text
+                    .lines()
+                    .filter(|l| l.trim() != pat)
+                    .map(|l| l.replace(&pat, ""))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let max_c = ctx.st.editor_text.chars().count();
+                ctx.st.caret = ctx.st.caret.min(max_c);
+                ctx.st.sel_anchor = ctx.st.caret;
+                ctx.st.editor_dirty = true;
+                ctx.st.last_edit_at = Some(Instant::now());
+                save_active(ctx, false);
+                ctx.st.show_toast(format!("Removed tag {name}"));
+            }
+        }
+        HitAction::ScrollToLine(line_idx) => {
+            let total = ctx.st.editor_text.lines().count().max(1);
+            let ratio = (line_idx as f32 / total.saturating_sub(1).max(1) as f32).clamp(0.0, 1.0);
+            ctx.st.editor_scroll = ratio * ctx.st.editor_max_scroll;
+        }
+        HitAction::ReplaceSpellWord(sc, lc, repl) => replace_char_range(ctx, sc, lc, &repl),
+        HitAction::AcceptGhostSuggestion => handle_smart_tab(ctx),
+        HitAction::StartTitleEdit => {
+            if let Some(entry) = ctx.st.active_note_entry() {
+                ctx.st.title_edit_text = entry.title.clone();
+                ctx.st.input_focus = InputFocus::TitleEdit;
+                ctx.st.caret_blink_at = Instant::now();
+            }
+        }
+        HitAction::SaveNow => save_active(ctx, true),
+
+        HitAction::SetBoardMode(m) => ctx.st.board_mode = m,
+        HitAction::SetBoardTool(t) => ctx.st.board_tool = t,
+        HitAction::SetBoardColor(idx) => ctx.st.board_color_idx = idx % 6,
+        HitAction::BoardUndo => {
+            if let Some(prev) = ctx.st.board_undo.pop() {
+                ctx.st.board_redo.push(ctx.st.board_items.clone());
+                ctx.st.board_items = prev;
+            }
+        }
+        HitAction::BoardRedo => {
+            if let Some(next) = ctx.st.board_redo.pop() {
+                ctx.st.board_undo.push(ctx.st.board_items.clone());
+                ctx.st.board_items = next;
+            }
+        }
+        HitAction::ClearBoard => {
+            if !ctx.st.board_items.is_empty() {
+                ctx.st.push_board_undo();
+                ctx.st.board_items.clear();
+            }
+        }
+        HitAction::SetGraphScope(sc) => ctx.st.graph_scope = sc,
+        HitAction::PromptLinkNote(from_p) => open_modal(ctx, ModalKind::LinkNoteFromGraph(from_p), ""),
+
+        HitAction::SettingsTab(t) => {
+            ctx.st.settings_tab = t;
+            ctx.st.scroll_settings = 0.0;
+            if t == SettingsTab::SyncBackup && !ctx.st.gh_probe.checked {
+                ctx.st.sync_worker.send(SyncJob::ProbeGitHub);
+            }
+        }
+        HitAction::SetTheme(name) => {
+            ctx.st.cfg.theme_name = name.clone();
+            ctx.st.theme = get_theme(&name);
+            ctx.st.cfg.save();
+        }
+        HitAction::SetBgStyle(bs) => {
+            ctx.st.cfg.bg_style = bs;
+            ctx.st.cfg.save();
+        }
+        HitAction::SetFont(f) => {
+            ctx.st.cfg.font_family = f.clone();
+            ctx.d2d.set_font_family(&f);
+            ctx.st.cfg.save();
+        }
+        HitAction::AdjFontSize(d) => {
+            ctx.st.cfg.editor_font_size = (ctx.st.cfg.editor_font_size + d as f32).clamp(12.0, 24.0);
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleRounded => {
+            ctx.st.cfg.rounded_corners = !ctx.st.cfg.rounded_corners;
+            apply_window_attrs(ctx.hwnd, ctx.st.cfg.rounded_corners);
+            ctx.st.cfg.save();
+        }
+        HitAction::AdjScale(d) => {
+            ctx.st.cfg.ui_scale = (ctx.st.cfg.ui_scale + d as f32 * 0.05).clamp(0.85, 1.35);
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleShowBoard => {
+            ctx.st.cfg.show_board = !ctx.st.cfg.show_board;
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleSpellcheck => {
+            ctx.st.cfg.spellcheck_enabled = !ctx.st.cfg.spellcheck_enabled;
+            ctx.st.cfg.save();
+        }
+        HitAction::CycleSpellLang => {
+            let langs = ctx.st.spell.supported_languages();
+            if langs.is_empty() {
+                ctx.st.show_toast("No Windows spellcheck packs detected");
+            } else {
+                let cur = ctx.st.spell.active_language();
+                let next_i = langs
+                    .iter()
+                    .position(|l| l.eq_ignore_ascii_case(cur))
+                    .map(|i| (i + 1) % langs.len())
+                    .unwrap_or(0);
+                let next = langs[next_i].clone();
+                ctx.st.spell.set_language(&next);
+                ctx.st.cfg.spellcheck_lang = next.clone();
+                ctx.st.cfg.save();
+                ctx.st.show_toast(format!("Spellcheck: {next}"));
+            }
+        }
+        HitAction::ToggleTemplates => {
+            ctx.st.cfg.templates_enabled = !ctx.st.cfg.templates_enabled;
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleChapterProgress => {
+            ctx.st.cfg.show_chapter_progress = !ctx.st.cfg.show_chapter_progress;
+            ctx.st.cfg.save();
+        }
+        HitAction::AdjWordGoal(delta) => {
+            let next = (ctx.st.cfg.book_word_goal as i32 + delta).clamp(100, 10_000) as usize;
+            ctx.st.cfg.book_word_goal = next;
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleSmtcEnabled => {
+            ctx.st.cfg.smtc_enabled = !ctx.st.cfg.smtc_enabled;
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleBuddyEnabled => {
+            ctx.st.cfg.buddy_enabled = !ctx.st.cfg.buddy_enabled;
+            ctx.st.cfg.save();
+        }
+        HitAction::SetBuddyStyle(bs) => {
+            ctx.st.cfg.buddy_style = bs;
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleWritingBuddyEnabled => {
+            ctx.st.cfg.writing_buddy_enabled = !ctx.st.cfg.writing_buddy_enabled;
+            ctx.st.cfg.save();
+        }
+        HitAction::ToggleRpcEnabled => {
+            ctx.st.cfg.discord_rpc_enabled = !ctx.st.cfg.discord_rpc_enabled;
+            ctx.st.cfg.save();
+            if !ctx.st.cfg.discord_rpc_enabled {
+                ctx.st.discord.clear();
+                ctx.st.last_rpc_key.clear();
+            } else {
+                sync_discord(ctx);
+            }
+        }
+        HitAction::SetRpcMode(m) => {
+            ctx.st.cfg.discord_rpc_mode = m;
+            ctx.st.cfg.save();
+            sync_discord(ctx);
+        }
+        HitAction::ToggleRpcAnimated => {
+            ctx.st.cfg.discord_rpc_animated = !ctx.st.cfg.discord_rpc_animated;
+            ctx.st.cfg.save();
+            sync_discord(ctx);
+        }
+        HitAction::FocusRpcClientId => {
+            ctx.st.input_focus = InputFocus::RpcClientId;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::ChangeVaultDir => {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                if ctx.st.editor_dirty {
+                    save_active(ctx, false);
+                }
+                lock_all_and_zeroize(&mut ctx.st);
+                ctx.st.cfg.vault_dir = dir.clone();
+                ctx.st.cfg.save();
+                ctx.st.vault = Vault::open(dir);
+                preload_covers(&ctx.d2d, &mut ctx.st);
+                if let Some(first) = ctx.st.vault.notes.first().cloned() {
+                    open_note(ctx, first.path);
+                }
+                ctx.st.show_toast("Vault folder switched");
+            }
+        }
+        HitAction::OpenVaultFolder => open_folder_in_explorer(&ctx.st.vault.root),
+        HitAction::OpenTemplatesFolder => open_folder_in_explorer(&ctx.st.vault.root.join("templates")),
+        HitAction::ReloadVault => {
+            ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+            preload_covers(&ctx.d2d, &mut ctx.st);
+            ctx.st.show_toast("Vault reloaded");
+        }
+        HitAction::RestoreTrashItem(id) => match ctx.st.vault.restore_trash(&id) {
+            Ok(()) => {
+                ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                preload_covers(&ctx.d2d, &mut ctx.st);
+                ctx.st.show_toast("Restored from Trash");
+            }
+            Err(e) => ctx.st.show_toast(e),
+        },
+        HitAction::EmptyTrash => match ctx.st.vault.empty_trash() {
+            Ok(()) => ctx.st.show_toast("Trash emptied"),
+            Err(e) => ctx.st.show_toast(e),
+        },
+        HitAction::AdjAutoLockMinutes(d) => {
+            let next = (ctx.st.cfg.auto_lock_minutes as i32 + d).clamp(0, 120) as u32;
+            ctx.st.cfg.auto_lock_minutes = next;
+            ctx.st.cfg.save();
+        }
+        HitAction::PickGDriveFolder => {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                ctx.st.cfg.gdrive_backup_dir = Some(dir);
+                ctx.st.cfg.save();
+                ctx.st.show_toast("Backup folder saved");
+            }
+        }
+        HitAction::ClearGDriveFolder => {
+            ctx.st.cfg.gdrive_backup_dir = None;
+            ctx.st.cfg.save();
+        }
+        HitAction::BackupGDriveNow(encrypted) => {
+            let Some(gdir) = ctx.st.cfg.gdrive_backup_dir.clone() else {
+                ctx.st.show_toast("Pick a backup folder first");
+                return;
+            };
+            if ctx.st.editor_dirty {
+                save_active(ctx, false);
+            }
+            if encrypted {
+                if let Some(pass) = ctx.st.session_passphrase.clone() {
+                    ctx.st.sync_status = SyncStatus::Syncing("Backing up (encrypted)...".into());
+                    ctx.st.sync_worker.send(SyncJob::GDriveBackup {
+                        source_dir: ctx.st.vault.root.clone(),
+                        gdrive_dir: gdir,
+                        archive_name: "noteva-vault-backup.noteva".into(),
+                        passphrase: Some(pass.to_string()),
+                        allow_plain: false,
+                    });
+                } else {
+                    open_modal(ctx, ModalKind::ExportBackup, "");
+                }
+            } else {
+                ctx.st.sync_status = SyncStatus::Syncing("Copying plain vault...".into());
+                ctx.st.sync_worker.send(SyncJob::GDriveBackup {
+                    source_dir: ctx.st.vault.root.clone(),
+                    gdrive_dir: gdir,
+                    archive_name: "noteva-vault".into(),
+                    passphrase: None,
+                    allow_plain: true,
+                });
+            }
+        }
+        HitAction::ToggleGitHubSync => {
+            ctx.st.cfg.github_sync_enabled = !ctx.st.cfg.github_sync_enabled;
+            ctx.st.cfg.save();
+            if ctx.st.cfg.github_sync_enabled {
+                ctx.st.sync_worker.send(SyncJob::ProbeGitHub);
+            }
+        }
+        HitAction::FocusGitHubRepo => {
+            ctx.st.input_focus = InputFocus::GitHubRepo;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::FocusGitHubAccount => {
+            ctx.st.input_focus = InputFocus::GitHubAccount;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::ProbeGitHub => {
+            ctx.st.sync_status = SyncStatus::Syncing("Checking git/gh CLI...".into());
+            ctx.st.sync_worker.send(SyncJob::ProbeGitHub);
+        }
+        HitAction::SyncGitHubNow => {
+            if ctx.st.editor_dirty {
+                save_active(ctx, false);
+            }
+            ctx.st.sync_status = SyncStatus::Syncing("Syncing GitHub...".into());
+            ctx.st.sync_worker.send(SyncJob::GitHubSync {
+                vault_dir: ctx.st.vault.root.clone(),
+                repo: ctx.st.cfg.github_repo.clone(),
+                expected_account: ctx.st.cfg.github_account.clone(),
+            });
+        }
+        HitAction::SyncNow => {
+            let has_gdrive = ctx.st.cfg.gdrive_backup_dir.is_some();
+            let has_gh = ctx.st.cfg.github_sync_enabled && !ctx.st.cfg.github_repo.trim().is_empty();
+            if !has_gdrive && !has_gh {
+                ctx.st.show_toast("Pick a backup folder or enable GitHub sync first");
+                ctx.st.sync_status = SyncStatus::Error("No sync target configured".into());
+                return;
+            }
+            if ctx.st.editor_dirty {
+                save_active(ctx, false);
+            }
+            if let Some(gdir) = ctx.st.cfg.gdrive_backup_dir.clone() {
+                ctx.st.sync_status = SyncStatus::Syncing("Syncing backup folder...".into());
+                ctx.st.sync_worker.send(SyncJob::GDriveBackup {
+                    source_dir: ctx.st.vault.root.clone(),
+                    gdrive_dir: gdir,
+                    archive_name: "noteva-vault-backup.noteva".into(),
+                    passphrase: ctx.st.session_passphrase.as_ref().map(|z| z.to_string()),
+                    allow_plain: false,
+                });
+            }
+            if has_gh {
+                ctx.st.sync_status = SyncStatus::Syncing("Syncing GitHub...".into());
+                ctx.st.sync_worker.send(SyncJob::GitHubSync {
+                    vault_dir: ctx.st.vault.root.clone(),
+                    repo: ctx.st.cfg.github_repo.clone(),
+                    expected_account: ctx.st.cfg.github_account.clone(),
+                });
+            }
+        }
+        HitAction::ToggleSyncOnClose => {
+            ctx.st.cfg.sync_on_close = !ctx.st.cfg.sync_on_close;
+            ctx.st.cfg.save();
+        }
+        HitAction::PromptSetLock => open_modal(ctx, ModalKind::SetLockPass, ""),
+        HitAction::PromptChangeLock => open_modal(ctx, ModalKind::VerifyOldPassForChange, ""),
+        HitAction::RemoveLock => {
+            if ctx.st.vault.encrypted_book_count() > 0 {
+                ctx.st.show_toast("Remove encryption from locked books first");
+            } else {
+                ctx.st.cfg.vault_lock_hash = None;
+                ctx.st.locked = false;
+                ctx.st.session_passphrase = None;
+                ctx.st.cfg.save();
+                ctx.st.show_toast("Password lock removed");
+            }
+        }
+        HitAction::LockNow => {
+            if ctx.st.cfg.vault_lock_hash.is_some() {
+                lock_all_and_zeroize(&mut ctx.st);
+                ctx.st.locked = true;
+                ctx.st.lock_input.clear();
+                ctx.st.lock_error.clear();
+                ctx.st.show_lock_pass = false;
+                ctx.st.auth_checking = false;
+                ctx.st.auth_rx = None;
+                ctx.st.input_focus = InputFocus::LockPass;
+            }
+        }
+        HitAction::PromptExportBackup => open_modal(ctx, ModalKind::ExportBackup, ""),
+        HitAction::PickRestoreBackup => {
+            if let Some(file) = rfd::FileDialog::new().add_filter("Noteva Backup", &["noteva"]).pick_file() {
+                open_modal(ctx, ModalKind::RestoreBackup(file), "");
+            }
+        }
+        HitAction::ModalCancel => {
+            ctx.st.modal = None;
+            ctx.st.modal_text.clear();
+            ctx.st.modal_error.clear();
+            ctx.st.show_modal_pass = false;
+            ctx.st.input_focus = InputFocus::Editor;
+        }
+        HitAction::ModalSubmit => submit_modal(ctx),
+        HitAction::ToggleShowLockPass => {
+            ctx.st.show_lock_pass = !ctx.st.show_lock_pass;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::ToggleShowModalPass => {
+            ctx.st.show_modal_pass = !ctx.st.show_modal_pass;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::UnlockSubmit => {
+            if ctx.st.auth_checking {
+                return;
+            }
+            let Some(hash) = ctx.st.cfg.vault_lock_hash.clone() else {
+                ctx.st.locked = false;
+                ctx.st.show_lock_pass = false;
+                ctx.st.input_focus = InputFocus::Editor;
+                return;
+            };
+            if ctx.st.lock_input.is_empty() {
+                ctx.st.lock_error = "Enter your passphrase".to_string();
+                return;
+            }
+            let pass = Zeroizing::new(ctx.st.lock_input.clone());
+            let (tx, rx) = std::sync::mpsc::channel();
+            ctx.st.auth_checking = true;
+            ctx.st.lock_error.clear();
+            ctx.st.auth_rx = Some(rx);
+            // Verify Argon2id off the UI thread so wrong/repeated attempts never freeze Win32.
+            std::thread::spawn(move || {
+                let ok = verify_passphrase(&pass, &hash);
+                let _ = tx.send((ok, pass));
+            });
+        }
+    }
+    req_redraw(ctx.hwnd);
+    sync_discord(ctx);
+}
+

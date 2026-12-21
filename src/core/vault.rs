@@ -644,7 +644,7 @@ impl Vault {
         let dir = self.root.join("books").join(slug);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let json = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
-        fs::write(dir.join("meta.json"), json).map_err(|e| e.to_string())
+        crate::core::atomic::write_atomic(&dir.join("meta.json"), json.as_bytes())
     }
 
     pub fn book_slug_for_path(&self, path: &Path) -> Option<String> {
@@ -718,7 +718,7 @@ impl Vault {
         book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
     ) -> Result<(), String> {
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         if is_enc_note_file(path) {
             let slug = self
@@ -726,9 +726,9 @@ impl Vault {
                 .ok_or("Encrypted note book not found")?;
             let key = book_keys.get(&slug).ok_or("Book is locked")?;
             let blob = encrypt_bytes_with_key(key, content.as_bytes())?;
-            fs::write(path, blob).map_err(|e| e.to_string())?;
+            crate::core::atomic::write_atomic(path, &blob)?;
         } else {
-            fs::write(path, content).map_err(|e| e.to_string())?;
+            crate::core::atomic::write_atomic(path, content.as_bytes())?;
         }
         if let Some(n) = self.notes.iter_mut().find(|n| n.path == path) {
             n.title = title_from_content_or_stem(content, &n.stem);
@@ -754,7 +754,7 @@ impl Vault {
         let salt = generate_salt();
         let key = derive_key(passphrase, &salt)?;
 
-        // Encrypt chapters (.md -> .md.enc)
+        // Encrypt chapters (.md -> .md.enc) without deleting originals yet.
         let mut plain_notes = Vec::new();
         if let Ok(rd) = fs::read_dir(&bdir) {
             for e in rd.flatten() {
@@ -764,18 +764,19 @@ impl Vault {
                 }
             }
         }
-        for p in plain_notes {
-            let data = fs::read(&p).map_err(|e| e.to_string())?;
+        let mut written_enc = Vec::new();
+        for p in &plain_notes {
+            let data = fs::read(p).map_err(|e| e.to_string())?;
             let enc = encrypt_bytes_with_key(&key, &data)?;
             let enc_path = p.with_extension("md.enc");
-            fs::write(&enc_path, enc).map_err(|e| e.to_string())?;
-            fs::remove_file(&p).map_err(|e| e.to_string())?;
+            crate::core::atomic::write_atomic(&enc_path, &enc)?;
+            written_enc.push(enc_path);
         }
 
-        // Encrypt book-local attachments if any
+        // Encrypt book-local attachments if any without deleting originals yet.
+        let mut plain_att = Vec::new();
         let att_dir = bdir.join("attachments");
         if att_dir.is_dir() {
-            let mut plain_att = Vec::new();
             if let Ok(rd) = fs::read_dir(&att_dir) {
                 for e in rd.flatten() {
                     let p = e.path();
@@ -785,19 +786,33 @@ impl Vault {
                     }
                 }
             }
-            for p in plain_att {
-                let data = fs::read(&p).map_err(|e| e.to_string())?;
+            for p in &plain_att {
+                let data = fs::read(p).map_err(|e| e.to_string())?;
                 let enc = encrypt_bytes_with_key(&key, &data)?;
                 let enc_name = format!("{}.enc", p.file_name().unwrap().to_string_lossy());
-                fs::write(att_dir.join(enc_name), enc).map_err(|e| e.to_string())?;
-                fs::remove_file(&p).map_err(|e| e.to_string())?;
+                let enc_path = att_dir.join(enc_name);
+                crate::core::atomic::write_atomic(&enc_path, &enc)?;
+                written_enc.push(enc_path);
             }
         }
 
+        // Commit the encryption salt atomically BEFORE removing any plaintext files.
         let mut meta = self.read_book_meta(slug);
         meta.encrypted = true;
         meta.enc_salt_b64 = Some(b64_encode(&salt));
-        self.write_book_meta(slug, &meta)?;
+        if let Err(e) = self.write_book_meta(slug, &meta) {
+            for ep in written_enc {
+                let _ = fs::remove_file(ep);
+            }
+            return Err(e);
+        }
+
+        for p in plain_notes {
+            fs::remove_file(&p).map_err(|e| e.to_string())?;
+        }
+        for p in plain_att {
+            fs::remove_file(&p).map_err(|e| e.to_string())?;
+        }
         Ok(key)
     }
 
@@ -834,23 +849,37 @@ impl Vault {
             }
         }
 
+        let mut enc_to_remove = Vec::new();
+        let mut written_plain = Vec::new();
         for (enc_p, plain) in decrypted_notes {
             let stem = note_stem_from_path(&enc_p);
             let dst = bdir.join(format!("{stem}.md"));
-            fs::write(&dst, &*plain).map_err(|e| e.to_string())?;
-            fs::remove_file(&enc_p).map_err(|e| e.to_string())?;
+            crate::core::atomic::write_atomic(&dst, &plain)?;
+            written_plain.push(dst);
+            enc_to_remove.push(enc_p);
         }
         for (enc_p, plain) in decrypted_att {
             let name = enc_p.file_name().unwrap().to_string_lossy();
             let orig = name.strip_suffix(".enc").unwrap_or(&name);
-            fs::write(att_dir.join(orig), &*plain).map_err(|e| e.to_string())?;
-            fs::remove_file(&enc_p).map_err(|e| e.to_string())?;
+            let dst = att_dir.join(orig);
+            crate::core::atomic::write_atomic(&dst, &plain)?;
+            written_plain.push(dst);
+            enc_to_remove.push(enc_p);
         }
 
+        // Update metadata atomically before deleting encrypted copies.
         let mut meta = self.read_book_meta(slug);
         meta.encrypted = false;
         meta.enc_salt_b64 = None;
-        self.write_book_meta(slug, &meta)?;
+        if let Err(e) = self.write_book_meta(slug, &meta) {
+            for wp in written_plain {
+                let _ = fs::remove_file(wp);
+            }
+            return Err(e);
+        }
+        for enc_p in enc_to_remove {
+            fs::remove_file(&enc_p).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
@@ -912,15 +941,61 @@ impl Vault {
             });
         }
 
-        // Phase 2: write newly encrypted bytes and update salts.
+        // Phase 2: stage new encrypted blobs and keep .rekey.bak backups until meta.json commits.
         for item in pending {
-            for (path, plain) in item.files {
-                let blob = encrypt_bytes_with_key(&item.new_key, &plain)?;
-                fs::write(&path, blob).map_err(|e| e.to_string())?;
+            let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
+            let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+
+            let stage_res = (|| -> Result<(), String> {
+                for (path, plain) in &item.files {
+                    let blob = encrypt_bytes_with_key(&item.new_key, plain)?;
+                    let tmp = crate::core::atomic::temp_sibling_path(path, "rekey");
+                    crate::core::atomic::write_atomic(&tmp, &blob)?;
+                    staged.push((tmp, path.clone()));
+                }
+                for (_, path) in &staged {
+                    let bak = crate::core::atomic::temp_sibling_path(path, "rekeybak");
+                    fs::copy(path, &bak).map_err(|e| e.to_string())?;
+                    backups.push((bak, path.clone()));
+                }
+                Ok(())
+            })();
+            if let Err(e) = stage_res {
+                for (tmp, _) in staged {
+                    let _ = fs::remove_file(tmp);
+                }
+                for (bak, _) in backups {
+                    let _ = fs::remove_file(bak);
+                }
+                return Err(e);
             }
-            let mut meta = self.read_book_meta(&item.slug);
-            meta.enc_salt_b64 = Some(b64_encode(&item.new_salt));
-            self.write_book_meta(&item.slug, &meta)?;
+
+            let mut renamed: Vec<PathBuf> = Vec::new();
+            let commit_res = (|| -> Result<(), String> {
+                for (tmp, path) in &staged {
+                    fs::rename(tmp, path).map_err(|e| e.to_string())?;
+                    renamed.push(path.clone());
+                }
+                let mut meta = self.read_book_meta(&item.slug);
+                meta.enc_salt_b64 = Some(b64_encode(&item.new_salt));
+                self.write_book_meta(&item.slug, &meta)
+            })();
+            if let Err(e) = commit_res {
+                for (tmp, _) in &staged {
+                    let _ = fs::remove_file(tmp);
+                }
+                for (bak, orig) in &backups {
+                    if renamed.contains(orig) {
+                        let _ = fs::rename(bak, orig);
+                    } else {
+                        let _ = fs::remove_file(bak);
+                    }
+                }
+                return Err(e);
+            }
+            for (bak, _) in backups {
+                let _ = fs::remove_file(bak);
+            }
         }
         Ok(())
     }
@@ -1483,6 +1558,12 @@ mod tests {
         v.reload();
         assert!(ch_path.exists());
         assert_eq!(fs::read_to_string(&ch_path).unwrap(), "Updated secret text.");
+        let leftovers: Vec<_> = fs::read_dir(dir.join("books").join("my-life-story"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {:?}", leftovers);
         let _ = fs::remove_dir_all(&dir);
     }
 
