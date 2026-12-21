@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use zeroize::Zeroizing;
 
 const BACKUP_MAGIC: &[u8; 8] = b"NTVBK1\0\0";
+const BOOK_ENC_MAGIC: &[u8; 8] = b"NTVB1\0\0\0";
 
 #[derive(Serialize, Deserialize)]
 struct ArchiveItem {
@@ -22,9 +23,14 @@ struct ArchiveBundle {
     items: Vec<ArchiveItem>,
 }
 
+pub fn generate_salt() -> [u8; 16] {
+    let mut salt = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut salt);
+    salt
+}
+
 pub fn hash_passphrase(passphrase: &str) -> Result<String, String> {
-    let mut salt_bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut salt_bytes);
+    let salt_bytes = generate_salt();
     let salt = SaltString::encode_b64(&salt_bytes).map_err(|e| e.to_string())?;
     let argon = Argon2::default();
     let hash = argon
@@ -35,15 +41,22 @@ pub fn hash_passphrase(passphrase: &str) -> Result<String, String> {
 }
 
 pub fn verify_passphrase(passphrase: &str, stored_hash: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(stored_hash) else {
+    let trimmed = stored_hash.trim();
+    if trimmed.is_empty() {
         return false;
-    };
-    Argon2::default()
-        .verify_password(passphrase.as_bytes(), &parsed)
-        .is_ok()
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(parsed) = PasswordHash::new(trimmed) else {
+            return false;
+        };
+        Argon2::default()
+            .verify_password(passphrase.as_bytes(), &parsed)
+            .is_ok()
+    }));
+    result.unwrap_or(false)
 }
 
-fn derive_key(passphrase: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, String> {
+pub fn derive_key(passphrase: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, String> {
     let params = Params::new(19 * 1024, 2, 1, Some(32)).map_err(|e| e.to_string())?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut out = Zeroizing::new([0u8; 32]);
@@ -53,12 +66,48 @@ fn derive_key(passphrase: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, 
     Ok(out)
 }
 
+pub fn is_book_enc_blob(raw: &[u8]) -> bool {
+    raw.len() >= 20 && &raw[..8] == BOOK_ENC_MAGIC
+}
+
+pub fn encrypt_bytes_with_key(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce_bytes = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    let ct = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plain)
+        .map_err(|_| "Encryption failed".to_string())?;
+    let mut out = Vec::with_capacity(8 + 12 + ct.len());
+    out.extend_from_slice(BOOK_ENC_MAGIC);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+pub fn decrypt_bytes_with_key(key: &[u8; 32], blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    if !is_book_enc_blob(blob) {
+        return Err("Invalid encrypted file header".to_string());
+    }
+    let mut nonce_bytes = [0u8; 12];
+    nonce_bytes.copy_from_slice(&blob[8..20]);
+    let ct = &blob[20..];
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    let plain = cipher
+        .decrypt(Nonce::from_slice(&nonce_bytes), ct)
+        .map_err(|_| "Wrong passphrase or corrupted encrypted file".to_string())?;
+    Ok(Zeroizing::new(plain))
+}
+
 fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ArchiveItem>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
     for entry in rd.flatten() {
         let p = entry.path();
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if name == ".git" || name == ".trash" {
+            continue;
+        }
         if p.is_dir() {
             collect_files(root, &p, out);
         } else if p.is_file() {
@@ -75,7 +124,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<ArchiveItem>) {
 }
 
 pub fn export_encrypted_backup(
-    vault_dir: &Path,
+    source_dir: &Path,
     dest_file: &Path,
     passphrase: &str,
 ) -> Result<usize, String> {
@@ -83,16 +132,14 @@ pub fn export_encrypted_backup(
         return Err("Passphrase must be at least 4 characters".to_string());
     }
     let mut items = Vec::new();
-    collect_files(vault_dir, vault_dir, &mut items);
+    collect_files(source_dir, source_dir, &mut items);
     let count = items.len();
     let payload = serde_json::to_vec(&ArchiveBundle { version: 1, items })
         .map_err(|e| e.to_string())?;
 
-    let mut salt = [0u8; 16];
+    let salt = generate_salt();
     let mut nonce_bytes = [0u8; 12];
-    let mut rng = rand::thread_rng();
-    rng.fill_bytes(&mut salt);
-    rng.fill_bytes(&mut nonce_bytes);
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
 
     let key = derive_key(passphrase, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|e| e.to_string())?;
@@ -155,7 +202,7 @@ pub fn restore_encrypted_backup(
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn b64_encode(input: &[u8]) -> String {
+pub fn b64_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as u32;
@@ -181,7 +228,7 @@ fn b64_val(b: u8) -> Option<u32> {
     }
 }
 
-fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+pub fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
     let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if bytes.len() % 4 != 0 {
         return Err("Invalid base64 length".to_string());
@@ -213,6 +260,20 @@ mod tests {
         let h = hash_passphrase("secret123").expect("hash");
         assert!(verify_passphrase("secret123", &h));
         assert!(!verify_passphrase("wrong", &h));
+        assert!(!verify_passphrase("secret123", ""));
+        assert!(!verify_passphrase("secret123", "not-a-real-argon-hash"));
+    }
+
+    #[test]
+    fn per_file_key_encryption_round_trip() {
+        let salt = generate_salt();
+        let k1 = derive_key("book-pass-1", &salt).unwrap();
+        let k2 = derive_key("book-pass-2", &salt).unwrap();
+        let blob = encrypt_bytes_with_key(&k1, b"Private chapter text").unwrap();
+        assert!(is_book_enc_blob(&blob));
+        assert!(decrypt_bytes_with_key(&k2, &blob).is_err());
+        let plain = decrypt_bytes_with_key(&k1, &blob).unwrap();
+        assert_eq!(&*plain, b"Private chapter text");
     }
 
     #[test]

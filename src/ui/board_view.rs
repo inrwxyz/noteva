@@ -1,17 +1,104 @@
 use crate::ui::d2d::{D2d, TextAlign};
-use crate::ui::state::{AppState, BoardMode, HitAction, Rect};
+use crate::ui::state::{AppState, BoardItem, BoardMode, BoardTool, GraphScope, HitAction, Rect};
+use crate::ui::theme::{Rgba, Theme};
+
+pub const ERASER_RADIUS: f32 = 14.0;
+const ERASE_SAMPLE_STEP: f32 = 3.0;
+const DRAW_SAMPLE_STEP: f32 = 3.5;
+
+pub fn active_color(theme: &Theme, idx: usize) -> Rgba {
+    let ink = if theme.is_light {
+        Rgba::rgb(36, 38, 46)
+    } else {
+        Rgba::rgb(236, 236, 240)
+    };
+    let palette = [
+        theme.title_text,
+        ink,
+        Rgba::rgb(232, 96, 96),
+        Rgba::rgb(96, 174, 238),
+        Rgba::rgb(94, 206, 146),
+        Rgba::rgb(238, 148, 80),
+    ];
+    palette[idx % palette.len()]
+}
+
+fn palette_swatches(theme: &Theme) -> [(&'static str, Rgba); 6] {
+    let ink = if theme.is_light {
+        Rgba::rgb(36, 38, 46)
+    } else {
+        Rgba::rgb(236, 236, 240)
+    };
+    [
+        ("Accent", theme.title_text),
+        ("Ink", ink),
+        ("Red", Rgba::rgb(232, 96, 96)),
+        ("Blue", Rgba::rgb(96, 174, 238)),
+        ("Green", Rgba::rgb(94, 206, 146)),
+        ("Orange", Rgba::rgb(238, 148, 80)),
+    ]
+}
+
+pub fn push_stroke_point(pts: &mut Vec<(f32, f32)>, lx: f32, ly: f32) {
+    if let Some(&(px, py)) = pts.last() {
+        let dx = lx - px;
+        let dy = ly - py;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist < 1.0 {
+            return;
+        }
+        if dist > DRAW_SAMPLE_STEP {
+            let steps = (dist / DRAW_SAMPLE_STEP).ceil() as usize;
+            for i in 1..steps {
+                let f = i as f32 / steps as f32;
+                pts.push((px + dx * f, py + dy * f));
+            }
+        }
+    }
+    pts.push((lx, ly));
+}
+
+fn draw_tool_icon(d2d: &D2d, tool: BoardTool, cx: f32, cy: f32, col: Rgba) {
+    match tool {
+        BoardTool::Pen => {
+            d2d.draw_line(cx - 4.0, cy + 4.0, cx + 3.5, cy - 3.5, col, 1.5);
+            d2d.draw_line(cx - 4.0, cy + 4.0, cx - 1.5, cy + 4.0, col, 1.1);
+            d2d.draw_line(cx + 2.0, cy - 5.0, cx + 5.0, cy - 2.0, col, 1.2);
+        }
+        BoardTool::Eraser => {
+            d2d.draw_line(cx - 4.0, cy + 1.5, cx + 1.0, cy - 3.5, col, 1.4);
+            d2d.draw_line(cx + 1.0, cy - 3.5, cx + 4.8, cy + 0.3, col, 1.4);
+            d2d.draw_line(cx + 4.8, cy + 0.3, cx - 0.2, cy + 5.0, col, 1.4);
+            d2d.draw_line(cx - 4.0, cy + 1.5, cx - 0.2, cy + 5.0, col, 1.4);
+            d2d.draw_line(cx - 4.5, cy + 5.2, cx + 4.8, cy + 5.2, col.with_alpha(0.55), 1.0);
+        }
+        BoardTool::Line => {
+            d2d.draw_line(cx - 4.5, cy + 4.0, cx + 4.5, cy - 4.0, col, 1.5);
+        }
+        BoardTool::Box => {
+            d2d.stroke_rect(cx - 4.5, cy - 4.0, 9.0, 8.0, col, 1.3);
+        }
+    }
+}
 
 pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let t = st.theme.clone();
-    d2d.fill_rect(area.x, area.y, area.w, area.h, if ambient { t.main_bg.with_alpha(0.76) } else { t.main_bg });
+    d2d.fill_rect(
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        if ambient { t.main_bg.with_alpha(0.76) } else { t.main_bg },
+    );
 
     let pad = 24.0;
-    let ty = area.y + 16.0;
+    let ty = area.y + 14.0;
+    let wb_act = st.board_mode == BoardMode::Whiteboard;
     d2d.draw_text(
-        if st.board_mode == BoardMode::Whiteboard { "Whiteboard" } else { "Connectors Graph" },
+        if wb_act { "Whiteboard" } else { "Connectors Graph" },
         area.x + pad,
         ty,
-        240.0,
+        220.0,
         26.0,
         16.0,
         t.title_text,
@@ -21,12 +108,11 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     );
 
     let mut rx = area.x + area.w - pad;
-    let graph_r = Rect::new(rx - 68.0, ty + 2.0, 68.0, 24.0);
-    rx -= 72.0;
-    let wb_r = Rect::new(rx - 86.0, ty + 2.0, 86.0, 24.0);
-    rx -= 96.0;
+    let graph_r = Rect::new(rx - 62.0, ty + 2.0, 62.0, 24.0);
+    rx -= 66.0;
+    let wb_r = Rect::new(rx - 84.0, ty + 2.0, 84.0, 24.0);
+    rx -= 92.0;
 
-    let wb_act = st.board_mode == BoardMode::Whiteboard;
     d2d.fill_rounded(wb_r.x, wb_r.y, wb_r.w, wb_r.h, 2.0, if wb_act { t.control_active } else { t.control_bg });
     d2d.draw_ui_text("Whiteboard", wb_r.x, wb_r.y, wb_r.w, wb_r.h, 11.0, if wb_act { t.text_bright } else { t.text_muted }, wb_act, TextAlign::Center, true);
     d2d.fill_rounded(graph_r.x, graph_r.y, graph_r.w, graph_r.h, 2.0, if !wb_act { t.control_active } else { t.control_bg });
@@ -34,44 +120,188 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     st.push_hit(wb_r, HitAction::SetBoardMode(BoardMode::Whiteboard));
     st.push_hit(graph_r, HitAction::SetBoardMode(BoardMode::Graph));
 
-    if wb_act {
-        let clr_r = Rect::new(rx - 54.0, ty + 2.0, 54.0, 24.0);
-        d2d.fill_rounded(clr_r.x, clr_r.y, clr_r.w, clr_r.h, 2.0, if st.is_hovered(clr_r) { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text("Clear", clr_r.x, clr_r.y, clr_r.w, clr_r.h, 11.0, t.text_muted, false, TextAlign::Center, true);
-        st.push_hit(clr_r, HitAction::ClearBoard);
-    }
+    let canvas_top = if wb_act {
+        // Dedicated second toolbar row keeps tools, color swatches, and Undo/Redo/Clear clear at all widths.
+        let r2y = area.y + 48.0;
+        let mut lx = area.x + pad;
+        for (tool, lbl, w) in [
+            (BoardTool::Pen, "Pen", 58.0),
+            (BoardTool::Eraser, "Eraser", 70.0),
+            (BoardTool::Line, "Line", 58.0),
+            (BoardTool::Box, "Box", 54.0),
+        ] {
+            let r = Rect::new(lx, r2y, w, 24.0);
+            let act = st.board_tool == tool;
+            d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if act { t.control_active } else { t.control_bg });
+            if act {
+                d2d.stroke_rounded(r.x, r.y, r.w, r.h, 2.0, t.border_focus, 1.0);
+            }
+            let ic = if act { t.title_text } else { t.text_muted };
+            draw_tool_icon(d2d, tool, r.x + 12.0, r.y + 12.0, ic);
+            d2d.draw_ui_text(lbl, r.x + 21.0, r.y, r.w - 25.0, r.h, 10.6, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Left, true);
+            st.push_hit(r, HitAction::SetBoardTool(tool));
+            lx += w + 5.0;
+        }
 
-    let canvas = Rect::new(area.x + pad, area.y + 54.0, area.w - pad * 2.0, area.h - 72.0);
+        d2d.draw_line(lx + 4.0, r2y + 4.0, lx + 4.0, r2y + 20.0, t.divider, 1.0);
+        lx += 14.0;
+        for (idx, (name, col)) in palette_swatches(&t).into_iter().enumerate() {
+            let sw_r = Rect::new(lx, r2y + 2.0, 20.0, 20.0);
+            let cx = sw_r.x + 10.0;
+            let cy = sw_r.y + 10.0;
+            let sel = st.board_color_idx == idx;
+            if sel || st.is_hovered(sw_r) {
+                d2d.stroke_circle(cx, cy, 8.8, if sel { t.text_bright } else { t.text_muted }, if sel { 1.4 } else { 1.0 });
+            }
+            d2d.fill_circle(cx, cy, 6.2, col);
+            st.push_hit(sw_r, HitAction::SetBoardColor(idx));
+            st.push_tip(sw_r, name);
+            lx += 23.0;
+        }
+
+        let mut hrx = area.x + area.w - pad;
+        let clr_r = Rect::new(hrx - 48.0, r2y, 48.0, 24.0);
+        hrx -= 52.0;
+        let redo_r = Rect::new(hrx - 46.0, r2y, 46.0, 24.0);
+        hrx -= 50.0;
+        let undo_r = Rect::new(hrx - 46.0, r2y, 46.0, 24.0);
+        let can_undo = !st.board_undo.is_empty();
+        let can_redo = !st.board_redo.is_empty();
+        let can_clear = !st.board_items.is_empty();
+        for (r, lbl, act, enabled) in [
+            (undo_r, "Undo", HitAction::BoardUndo, can_undo),
+            (redo_r, "Redo", HitAction::BoardRedo, can_redo),
+            (clr_r, "Clear", HitAction::ClearBoard, can_clear),
+        ] {
+            d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if enabled && st.is_hovered(r) { t.control_active } else { t.control_bg });
+            d2d.draw_ui_text(
+                lbl,
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                10.6,
+                if enabled { t.text_bright } else { t.text_dim.with_alpha(0.5) },
+                false,
+                TextAlign::Center,
+                true,
+            );
+            if enabled {
+                st.push_hit(r, act);
+            }
+        }
+        area.y + 80.0
+    } else {
+        // Graph scope toggle + manual link button
+        let all_r = Rect::new(rx - 44.0, ty + 2.0, 44.0, 24.0);
+        rx -= 48.0;
+        let bk_r = Rect::new(rx - 52.0, ty + 2.0, 52.0, 24.0);
+        rx -= 58.0;
+        let is_bk = st.graph_scope == GraphScope::CurrentBook;
+        d2d.fill_rounded(bk_r.x, bk_r.y, bk_r.w, bk_r.h, 2.0, if is_bk { t.control_active } else { t.control_bg });
+        d2d.draw_ui_text("Book", bk_r.x, bk_r.y, bk_r.w, bk_r.h, 10.6, if is_bk { t.text_bright } else { t.text_muted }, is_bk, TextAlign::Center, true);
+        d2d.fill_rounded(all_r.x, all_r.y, all_r.w, all_r.h, 2.0, if !is_bk { t.control_active } else { t.control_bg });
+        d2d.draw_ui_text("All", all_r.x, all_r.y, all_r.w, all_r.h, 10.6, if !is_bk { t.text_bright } else { t.text_muted }, !is_bk, TextAlign::Center, true);
+        st.push_hit(bk_r, HitAction::SetGraphScope(GraphScope::CurrentBook));
+        st.push_hit(all_r, HitAction::SetGraphScope(GraphScope::AllVault));
+
+        if let Some(active_p) = st.active_note.clone() {
+            let lk_r = Rect::new(rx - 64.0, ty + 2.0, 64.0, 24.0);
+            d2d.fill_rounded(lk_r.x, lk_r.y, lk_r.w, lk_r.h, 2.0, if st.is_hovered(lk_r) { t.control_active } else { t.control_bg });
+            d2d.draw_ui_text("+ Link", lk_r.x, lk_r.y, lk_r.w, lk_r.h, 10.6, t.text_bright, false, TextAlign::Center, true);
+            st.push_hit(lk_r, HitAction::PromptLinkNote(active_p));
+        }
+        area.y + 52.0
+    };
+
+    let canvas = Rect::new(
+        area.x + pad,
+        canvas_top,
+        area.w - pad * 2.0,
+        (area.y + area.h - canvas_top - 18.0).max(80.0),
+    );
     st.board_rect = canvas;
     d2d.fill_rect(canvas.x, canvas.y, canvas.w, canvas.h, t.side_bg.with_alpha(if ambient { 0.72 } else { 1.0 }));
     d2d.stroke_rect(canvas.x, canvas.y, canvas.w, canvas.h, t.divider, 1.0);
 
     if wb_act {
-        if st.strokes.is_empty() {
-            d2d.draw_ui_text("Drag to sketch story maps or outlines.", canvas.x, canvas.y, canvas.w, canvas.h, 12.0, t.text_dim, false, TextAlign::Center, true);
+        if st.board_items.is_empty() {
+            d2d.draw_ui_text(
+                "Pick a color and use Pen, Line, Box, or Eraser to sketch story maps.",
+                canvas.x,
+                canvas.y,
+                canvas.w,
+                canvas.h,
+                12.0,
+                t.text_dim,
+                false,
+                TextAlign::Center,
+                true,
+            );
         }
         d2d.push_clip(canvas.x, canvas.y, canvas.w, canvas.h);
-        for stroke in &st.strokes {
-            for win in stroke.windows(2) {
-                d2d.draw_line(
-                    canvas.x + win[0].0,
-                    canvas.y + win[0].1,
-                    canvas.x + win[1].0,
-                    canvas.y + win[1].1,
-                    t.title_text,
-                    2.0,
-                );
+        for item in &st.board_items {
+            match item {
+                BoardItem::Stroke { color, pts } => {
+                    if pts.len() == 1 {
+                        d2d.fill_circle(canvas.x + pts[0].0, canvas.y + pts[0].1, 1.1, *color);
+                    } else {
+                        for win in pts.windows(2) {
+                            d2d.draw_line(
+                                canvas.x + win[0].0,
+                                canvas.y + win[0].1,
+                                canvas.x + win[1].0,
+                                canvas.y + win[1].1,
+                                *color,
+                                2.0,
+                            );
+                        }
+                    }
+                }
+                BoardItem::Line { color, a, b } => {
+                    d2d.draw_line(canvas.x + a.0, canvas.y + a.1, canvas.x + b.0, canvas.y + b.1, *color, 2.0);
+                }
+                BoardItem::BoxRect { color, a, b } => {
+                    let x0 = canvas.x + a.0.min(b.0);
+                    let y0 = canvas.y + a.1.min(b.1);
+                    let bw = (b.0 - a.0).abs().max(2.0);
+                    let bh = (b.1 - a.1).abs().max(2.0);
+                    d2d.stroke_rect(x0, y0, bw, bh, *color, 1.8);
+                }
             }
+        }
+        // Visual eraser ring showing exact erase radius under the cursor.
+        if st.board_tool == BoardTool::Eraser && canvas.contains(st.hover_x, st.hover_y) {
+            d2d.fill_circle(st.hover_x, st.hover_y, ERASER_RADIUS, t.text_bright.with_alpha(0.08));
+            d2d.stroke_circle(st.hover_x, st.hover_y, ERASER_RADIUS, t.text_bright.with_alpha(0.75), 1.2);
         }
         d2d.pop_clip();
         return;
     }
 
-    // Obsidian-style wikilink connector graph (clickable nodes)
-    let notes = st.vault.notes.clone();
+    // Connectors Graph scoped to CurrentBook or AllVault
+    let active_slug = st.active_note_entry().map(|n| n.book_slug.clone()).unwrap_or_default();
+    let notes: Vec<_> = match st.graph_scope {
+        GraphScope::CurrentBook if !active_slug.is_empty() => st
+            .vault
+            .notes
+            .iter()
+            .filter(|n| n.book_slug == active_slug)
+            .cloned()
+            .collect(),
+        _ => st.vault.notes.clone(),
+    };
+
     if notes.is_empty() {
-        d2d.draw_ui_text("No notes in vault yet.", canvas.x, canvas.y, canvas.w, canvas.h, 12.0, t.text_dim, false, TextAlign::Center, true);
+        d2d.draw_ui_text("No notes in this view yet.", canvas.x, canvas.y, canvas.w, canvas.h, 12.0, t.text_dim, false, TextAlign::Center, true);
         return;
+    }
+
+    if st.cfg.show_chapter_progress {
+        let done_n = notes.iter().filter(|n| n.done).count();
+        let total_w: usize = notes.iter().map(|n| n.word_count).sum();
+        let bar_lbl = format!("{}/{} done · {} words", done_n, notes.len(), total_w);
+        d2d.draw_ui_text(&bar_lbl, canvas.x + 12.0, canvas.y + 8.0, 220.0, 16.0, 10.2, t.text_dim, false, TextAlign::Left, true);
     }
 
     let cx = canvas.x + canvas.w * 0.5;
@@ -85,7 +315,6 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         coords.push((cx + rx_orb * ang.cos(), cy + ry_orb * ang.sin()));
     }
 
-    // Edges first
     for (i, n) in notes.iter().enumerate() {
         for lk in &n.links {
             let low = lk.to_ascii_lowercase();
@@ -97,7 +326,6 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         }
     }
 
-    // Nodes + labels
     for (i, n) in notes.iter().enumerate() {
         let (nx, ny) = coords[i];
         let active = st.active_note.as_ref() == Some(&n.path);
@@ -106,8 +334,194 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         if active || hov {
             d2d.stroke_circle(nx, ny, 12.0, t.title_text.with_alpha(0.5), 1.2);
         }
-        d2d.fill_circle(nx, ny, if active { 7.5 } else { 5.5 }, if active { t.title_text } else { t.artist_text });
+        let col = if active {
+            t.title_text
+        } else if n.done {
+            t.settings_accent
+        } else {
+            t.artist_text
+        };
+        d2d.fill_circle(nx, ny, if active { 7.5 } else { 5.5 }, col);
+        if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
+            d2d.draw_lock_icon(nx + 10.0, ny - 10.0, true, t.text_muted);
+        }
         d2d.draw_ui_text(&n.title, nx - 92.0, ny + 12.0, 184.0, 18.0, 10.5, if active || hov { t.text_bright } else { t.text_muted }, active, TextAlign::Center, true);
         st.push_hit(nr, HitAction::OpenNote(n.path.clone()));
+    }
+}
+
+fn subdivide_polyline(pts: &[(f32, f32)], max_len: f32) -> Vec<(f32, f32)> {
+    if pts.len() < 2 {
+        return pts.to_vec();
+    }
+    let mut out = Vec::with_capacity(pts.len() * 2);
+    out.push(pts[0]);
+    for win in pts.windows(2) {
+        let (x0, y0) = win[0];
+        let (x1, y1) = win[1];
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist > max_len {
+            let steps = (dist / max_len).ceil() as usize;
+            for i in 1..=steps {
+                let f = i as f32 / steps as f32;
+                out.push((x0 + dx * f, y0 + dy * f));
+            }
+        } else {
+            out.push((x1, y1));
+        }
+    }
+    out
+}
+
+fn split_polyline_by_eraser(pts: &[(f32, f32)], color: Rgba, px: f32, py: f32, r2: f32, out: &mut Vec<BoardItem>) {
+    let dense = subdivide_polyline(pts, ERASE_SAMPLE_STEP);
+    let mut current: Vec<(f32, f32)> = Vec::new();
+    for &(x, y) in &dense {
+        let dx = x - px;
+        let dy = y - py;
+        if dx * dx + dy * dy <= r2 {
+            if current.len() >= 2 {
+                out.push(BoardItem::Stroke {
+                    color,
+                    pts: std::mem::take(&mut current),
+                });
+            } else {
+                current.clear();
+            }
+        } else {
+            current.push((x, y));
+        }
+    }
+    if current.len() >= 2 {
+        out.push(BoardItem::Stroke { color, pts: current });
+    }
+}
+
+fn polyline_touches_circle(pts: &[(f32, f32)], px: f32, py: f32, r2: f32) -> bool {
+    if pts.len() == 1 {
+        let dx = pts[0].0 - px;
+        let dy = pts[0].1 - py;
+        return dx * dx + dy * dy <= r2;
+    }
+    pts.windows(2)
+        .any(|w| dist_to_seg_sq(px, py, w[0].0, w[0].1, w[1].0, w[1].1) <= r2)
+}
+
+/// Partially erases only the portion of strokes, lines, or box edges inside the eraser circle.
+pub fn erase_near(items: &mut Vec<BoardItem>, px: f32, py: f32, radius: f32) -> bool {
+    let r2 = radius * radius;
+    let mut changed = false;
+    let mut next: Vec<BoardItem> = Vec::with_capacity(items.len());
+
+    for item in items.drain(..) {
+        match item {
+            BoardItem::Stroke { color, pts } => {
+                if polyline_touches_circle(&pts, px, py, r2) {
+                    changed = true;
+                    split_polyline_by_eraser(&pts, color, px, py, r2, &mut next);
+                } else {
+                    next.push(BoardItem::Stroke { color, pts });
+                }
+            }
+            BoardItem::Line { color, a, b } => {
+                if dist_to_seg_sq(px, py, a.0, a.1, b.0, b.1) <= r2 {
+                    changed = true;
+                    split_polyline_by_eraser(&[a, b], color, px, py, r2, &mut next);
+                } else {
+                    next.push(BoardItem::Line { color, a, b });
+                }
+            }
+            BoardItem::BoxRect { color, a, b } => {
+                let x0 = a.0.min(b.0);
+                let x1 = a.0.max(b.0);
+                let y0 = a.1.min(b.1);
+                let y1 = a.1.max(b.1);
+                let edges = [
+                    [(x0, y0), (x1, y0)],
+                    [(x1, y0), (x1, y1)],
+                    [(x1, y1), (x0, y1)],
+                    [(x0, y1), (x0, y0)],
+                ];
+                let hit = edges
+                    .iter()
+                    .any(|e| dist_to_seg_sq(px, py, e[0].0, e[0].1, e[1].0, e[1].1) <= r2);
+                if hit {
+                    changed = true;
+                    for edge in edges {
+                        split_polyline_by_eraser(&edge, color, px, py, r2, &mut next);
+                    }
+                } else {
+                    next.push(BoardItem::BoxRect { color, a, b });
+                }
+            }
+        }
+    }
+
+    *items = next;
+    changed
+}
+
+fn dist_to_seg_sq(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let vx = x1 - x0;
+    let vy = y1 - y0;
+    let wx = px - x0;
+    let wy = py - y0;
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 <= 0.001 { 0.0 } else { (wx * vx + wy * vy) / len2 }.clamp(0.0, 1.0);
+    let dx = px - (x0 + t * vx);
+    let dy = py - (y0 + t * vy);
+    dx * dx + dy * dy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_eraser_splits_stroke_and_line_instead_of_deleting_all() {
+        let col = Rgba::rgb(220, 180, 90);
+        let mut items = vec![BoardItem::Stroke {
+            color: col,
+            pts: vec![(0.0, 0.0), (100.0, 0.0)],
+        }];
+        assert!(erase_near(&mut items, 50.0, 0.0, 12.0));
+        assert_eq!(items.len(), 2, "erasing middle should split stroke into 2 segments");
+        for it in &items {
+            if let BoardItem::Stroke { pts, .. } = it {
+                assert!(pts.iter().all(|&(x, _)| (x - 50.0).abs() > 11.5));
+            } else {
+                panic!("expected split Stroke");
+            }
+        }
+
+        let mut line_items = vec![BoardItem::Line {
+            color: col,
+            a: (0.0, 0.0),
+            b: (100.0, 0.0),
+        }];
+        assert!(erase_near(&mut line_items, 50.0, 0.0, 10.0));
+        assert_eq!(line_items.len(), 2);
+
+        let mut untouched = vec![BoardItem::Stroke {
+            color: col,
+            pts: vec![(0.0, 50.0), (100.0, 50.0)],
+        }];
+        assert!(!erase_near(&mut untouched, 50.0, 0.0, 12.0));
+        assert_eq!(untouched.len(), 1);
+    }
+
+    #[test]
+    fn partial_eraser_slices_only_touched_box_edge() {
+        let col = Rgba::rgb(96, 174, 238);
+        let mut items = vec![BoardItem::BoxRect {
+            color: col,
+            a: (0.0, 0.0),
+            b: (100.0, 100.0),
+        }];
+        assert!(erase_near(&mut items, 50.0, 0.0, 10.0));
+        // Top edge splits into 2 + remaining 3 intact edges = 5 stroke segments.
+        assert_eq!(items.len(), 5);
     }
 }

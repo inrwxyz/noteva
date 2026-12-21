@@ -1,8 +1,9 @@
 use crate::core::config::{BgStyle, BuddyStyle};
+use crate::core::sync::SyncStatus;
 use crate::integrations::discord_rpc::RpcMode;
 use crate::ui::d2d::{D2d, TextAlign};
 use crate::ui::state::{AppState, HitAction, InputFocus, Rect, SettingsTab};
-use crate::ui::theme::{get_theme, FONT_NAMES, THEME_NAMES};
+use crate::ui::theme::{get_theme, Rgba, FONT_NAMES, THEME_NAMES};
 
 fn clip_rect(clip: Rect, r: Rect) -> Option<Rect> {
     let x0 = r.x.max(clip.x);
@@ -30,11 +31,103 @@ fn draw_toggle(d2d: &mut D2d, st: &mut AppState, clip: Rect, x: f32, y: f32, w: 
     d2d.draw_line(x, y + 40.0, x + w, y + 40.0, t.divider, 1.0);
 }
 
+fn draw_tab_icon(d2d: &D2d, tab: SettingsTab, cx: f32, cy: f32, col: Rgba) {
+    match tab {
+        SettingsTab::Appearance => {
+            d2d.stroke_circle(cx, cy, 5.2, col, 1.2);
+            d2d.fill_circle(cx - 1.8, cy - 1.2, 1.0, col);
+            d2d.fill_circle(cx + 1.8, cy - 1.0, 1.0, col);
+            d2d.fill_circle(cx + 0.2, cy + 2.1, 1.0, col);
+        }
+        SettingsTab::Typography => {
+            d2d.draw_line(cx - 4.5, cy - 4.5, cx + 4.5, cy - 4.5, col, 1.3);
+            d2d.draw_line(cx, cy - 4.5, cx, cy + 5.0, col, 1.3);
+            d2d.draw_line(cx - 2.4, cy + 5.0, cx + 2.4, cy + 5.0, col, 1.1);
+        }
+        SettingsTab::Writing => {
+            d2d.draw_line(cx - 4.5, cy + 4.5, cx + 4.0, cy - 4.0, col, 1.4);
+            d2d.draw_line(cx - 4.5, cy + 4.5, cx - 1.8, cy + 4.5, col, 1.1);
+            d2d.draw_line(cx - 4.5, cy + 6.0, cx + 4.5, cy + 6.0, col.with_alpha(0.55), 1.0);
+        }
+        SettingsTab::Vault => {
+            d2d.stroke_rect(cx - 5.5, cy - 3.0, 11.0, 7.8, col, 1.2);
+            d2d.draw_line(cx - 5.5, cy - 3.0, cx - 1.2, cy - 5.0, col, 1.2);
+            d2d.draw_line(cx - 1.2, cy - 5.0, cx + 1.0, cy - 3.0, col, 1.2);
+        }
+        SettingsTab::MusicSync => {
+            d2d.stroke_arc(cx, cy + 0.4, 4.8, 195.0, 150.0, col, 1.3);
+            d2d.fill_rounded(cx - 5.8, cy - 0.8, 2.2, 4.2, 0.8, col);
+            d2d.fill_rounded(cx + 3.6, cy - 0.8, 2.2, 4.2, 0.8, col);
+        }
+        SettingsTab::Discord => {
+            d2d.stroke_rounded(cx - 5.4, cy - 3.8, 10.8, 7.6, 2.2, col, 1.2);
+            d2d.fill_circle(cx - 2.0, cy, 1.0, col);
+            d2d.fill_circle(cx + 2.0, cy, 1.0, col);
+        }
+        SettingsTab::SyncBackup => {
+            d2d.stroke_arc(cx, cy, 4.8, 30.0, 130.0, col, 1.25);
+            d2d.stroke_arc(cx, cy, 4.8, 210.0, 130.0, col, 1.25);
+            d2d.fill_circle(cx, cy, 1.3, col);
+        }
+        SettingsTab::Security => {
+            d2d.draw_lock_icon(cx, cy + 0.5, true, col);
+        }
+        SettingsTab::About => {
+            d2d.stroke_circle(cx, cy, 5.2, col, 1.2);
+            d2d.fill_circle(cx, cy - 2.3, 0.9, col);
+            d2d.draw_line(cx, cy - 0.4, cx, cy + 3.0, col, 1.3);
+        }
+    }
+}
+
+fn draw_input_box(
+    d2d: &mut D2d,
+    st: &mut AppState,
+    clip: Rect,
+    x: f32,
+    y: f32,
+    w: f32,
+    value: &str,
+    placeholder: &str,
+    focused: bool,
+    act: HitAction,
+) {
+    let t = st.theme.clone();
+    let ir = Rect::new(x, y, w, 28.0);
+    d2d.fill_rect(ir.x, ir.y, ir.w, ir.h, t.control_bg);
+    d2d.stroke_rect(ir.x, ir.y, ir.w, ir.h, if focused { t.title_text } else { t.divider }, 1.0);
+    let caret = if focused && (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
+    let disp = if value.is_empty() && !focused {
+        placeholder.to_string()
+    } else {
+        format!("{value}{caret}")
+    };
+    d2d.draw_ui_text(
+        &disp,
+        ir.x + 10.0,
+        ir.y,
+        ir.w - 20.0,
+        ir.h,
+        11.2,
+        if value.is_empty() && !focused { t.text_dim } else { t.text_bright },
+        false,
+        TextAlign::Left,
+        true,
+    );
+    push_clipped(st, clip, ir, act);
+}
+
 pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let t = st.theme.clone();
-    d2d.fill_rect(area.x, area.y, area.w, area.h, if ambient { t.main_bg.with_alpha(0.84) } else { t.main_bg });
+    d2d.fill_rect(
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        if ambient { t.main_bg.with_alpha(0.84) } else { t.main_bg },
+    );
 
-    let rail_w = 138.0;
+    let rail_w = 152.0;
     d2d.fill_rect(area.x, area.y, rail_w, area.h, if ambient { t.rail_bg.with_alpha(0.88) } else { t.rail_bg });
     d2d.draw_line(area.x + rail_w - 0.5, area.y, area.x + rail_w - 0.5, area.y + area.h, t.divider, 1.0);
 
@@ -48,13 +141,15 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let tabs = [
         (SettingsTab::Appearance, "Appearance"),
         (SettingsTab::Typography, "Typography"),
-        (SettingsTab::Vault, "Vault & Board"),
+        (SettingsTab::Writing, "Writing Tools"),
+        (SettingsTab::Vault, "Vault & Trash"),
         (SettingsTab::MusicSync, "Music Sync"),
         (SettingsTab::Discord, "Discord RPC"),
-        (SettingsTab::Security, "Lock & Backup"),
+        (SettingsTab::SyncBackup, "Sync & Backup"),
+        (SettingsTab::Security, "Lock & Security"),
         (SettingsTab::About, "About"),
     ];
-    let mut ty = area.y + 48.0;
+    let mut ty = area.y + 46.0;
     for (tab, lbl) in tabs {
         let rr = Rect::new(area.x + 8.0, ty, rail_w - 16.0, 28.0);
         let active = st.settings_tab == tab;
@@ -64,20 +159,29 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         } else if st.is_hovered(rr) {
             d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
         }
-        d2d.draw_ui_text(lbl, rr.x + 10.0, rr.y, rr.w - 14.0, rr.h, 11.5, if active { t.text_bright } else { t.text_muted }, active, TextAlign::Left, true);
+        let col = if active { t.text_bright } else { t.text_muted };
+        draw_tab_icon(d2d, tab, rr.x + 15.0, rr.y + 14.0, if active { t.title_text } else { t.text_dim });
+        d2d.draw_ui_text(lbl, rr.x + 28.0, rr.y, rr.w - 32.0, rr.h, 11.2, col, active, TextAlign::Left, true);
         st.push_hit(rr, HitAction::SettingsTab(tab));
-        ty += 30.0;
+        ty += 29.0;
     }
 
     let clip = Rect::new(area.x + rail_w, area.y, area.w - rail_w, area.h);
+    let trash_items = if st.settings_tab == SettingsTab::Vault {
+        st.vault.list_trash()
+    } else {
+        Vec::new()
+    };
     let content_h: f32 = match st.settings_tab {
         SettingsTab::Appearance => 520.0,
         SettingsTab::Typography => 280.0,
-        SettingsTab::Vault => 260.0,
-        SettingsTab::MusicSync => 360.0,
+        SettingsTab::Writing => 390.0,
+        SettingsTab::Vault => 290.0 + trash_items.len() as f32 * 34.0,
+        SettingsTab::MusicSync => 370.0,
         SettingsTab::Discord => 340.0,
-        SettingsTab::Security => 280.0,
-        SettingsTab::About => 180.0,
+        SettingsTab::SyncBackup => 538.0,
+        SettingsTab::Security => 320.0,
+        SettingsTab::About => 200.0,
     };
     st.settings_max_scroll = (content_h - clip.h).max(0.0);
     st.scroll_settings = st.scroll_settings.clamp(0.0, st.settings_max_scroll);
@@ -118,8 +222,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             y += 24.0;
             let modes = [
                 (BgStyle::Standard, "Standard"),
-                (BgStyle::Art, "Art"),
-                (BgStyle::ArtPlus, "Art+"),
+                (BgStyle::Horizon, "Horizon"),
+                (BgStyle::Glow, "Glow"),
                 (BgStyle::Palette, "Palette"),
             ];
             let mw = (cw - 24.0) / 4.0;
@@ -168,35 +272,131 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             push_clipped(st, clip, m_r, HitAction::AdjFontSize(-1));
             push_clipped(st, clip, p_r, HitAction::AdjFontSize(1));
         }
+        SettingsTab::Writing => {
+            d2d.draw_text("Writing Tools", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
+            y += 36.0;
+            draw_toggle(
+                d2d,
+                st,
+                clip,
+                cx,
+                y,
+                cw,
+                "Spellcheck (Windows built-in)",
+                "Underline misspelled words; right-click or press Tab for suggestions",
+                st.cfg.spellcheck_enabled,
+                HitAction::ToggleSpellcheck,
+            );
+            y += 50.0;
+            let active_lang = st.spell.active_language().to_string();
+            let lang_lbl = format!("Spellcheck language: {active_lang}");
+            d2d.draw_ui_text(&lang_lbl, cx, y, cw - 120.0, 26.0, 11.5, t.text_muted, false, TextAlign::Left, true);
+            let lr = Rect::new(cx + cw - 114.0, y, 112.0, 26.0);
+            d2d.fill_rounded(lr.x, lr.y, lr.w, lr.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("Switch Language", lr.x, lr.y, lr.w, lr.h, 10.5, t.text_bright, false, TextAlign::Center, true);
+            push_clipped(st, clip, lr, HitAction::CycleSpellLang);
+            y += 42.0;
+
+            draw_toggle(
+                d2d,
+                st,
+                clip,
+                cx,
+                y,
+                cw,
+                "Smart templates & Tab suggestions",
+                "Seed starters in vault/templates/ and show inline next-section hints",
+                st.cfg.templates_enabled,
+                HitAction::ToggleTemplates,
+            );
+            y += 50.0;
+            let tr = Rect::new(cx, y, 152.0, 26.0);
+            d2d.fill_rounded(tr.x, tr.y, tr.w, tr.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("Open Templates Folder", tr.x, tr.y, tr.w, tr.h, 10.8, t.text_muted, false, TextAlign::Center, true);
+            push_clipped(st, clip, tr, HitAction::OpenTemplatesFolder);
+            y += 42.0;
+
+            draw_toggle(
+                d2d,
+                st,
+                clip,
+                cx,
+                y,
+                cw,
+                "Show chapter progress",
+                "Display Done progress bars on book cards, side panel, and Graph",
+                st.cfg.show_chapter_progress,
+                HitAction::ToggleChapterProgress,
+            );
+            y += 50.0;
+            d2d.draw_ui_text(&format!("Chapter word goal: {} words", st.cfg.book_word_goal), cx, y, cw - 90.0, 26.0, 12.0, t.text_bright, false, TextAlign::Left, true);
+            let m_r = Rect::new(cx + cw - 76.0, y, 34.0, 26.0);
+            let p_r = Rect::new(cx + cw - 36.0, y, 34.0, 26.0);
+            d2d.fill_rounded(m_r.x, m_r.y, m_r.w, m_r.h, 2.0, t.control_bg);
+            d2d.fill_rounded(p_r.x, p_r.y, p_r.w, p_r.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("-", m_r.x, m_r.y, m_r.w, m_r.h, 14.0, t.text_bright, true, TextAlign::Center, true);
+            d2d.draw_ui_text("+", p_r.x, p_r.y, p_r.w, p_r.h, 14.0, t.text_bright, true, TextAlign::Center, true);
+            push_clipped(st, clip, m_r, HitAction::AdjWordGoal(-100));
+            push_clipped(st, clip, p_r, HitAction::AdjWordGoal(100));
+        }
         SettingsTab::Vault => {
-            d2d.draw_text("Vault & Board", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
+            d2d.draw_text("Vault & Trash", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
             y += 36.0;
             d2d.draw_ui_text("Active Markdown vault folder", cx, y, cw, 18.0, 11.5, t.text_muted, false, TextAlign::Left, true);
             y += 22.0;
             d2d.fill_rect(cx, y, cw, 30.0, t.control_bg);
             d2d.draw_ui_text(&st.vault.root.to_string_lossy(), cx + 10.0, y, cw - 20.0, 30.0, 11.0, t.text_bright, false, TextAlign::Left, true);
             y += 38.0;
-            let b1 = Rect::new(cx, y, 130.0, 28.0);
-            let b2 = Rect::new(cx + 138.0, y, 96.0, 28.0);
+            let b0 = Rect::new(cx, y, 108.0, 28.0);
+            let b1 = Rect::new(cx + 116.0, y, 128.0, 28.0);
+            let b2 = Rect::new(cx + 252.0, y, 96.0, 28.0);
+            d2d.fill_rounded(b0.x, b0.y, b0.w, b0.h, 2.0, t.control_active);
             d2d.fill_rounded(b1.x, b1.y, b1.w, b1.h, 2.0, t.control_bg);
             d2d.fill_rounded(b2.x, b2.y, b2.w, b2.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("Open Folder", b0.x, b0.y, b0.w, b0.h, 11.0, t.text_bright, false, TextAlign::Center, true);
             d2d.draw_ui_text("Change Vault Folder", b1.x, b1.y, b1.w, b1.h, 11.0, t.text_bright, false, TextAlign::Center, true);
             d2d.draw_ui_text("Reload Vault", b2.x, b2.y, b2.w, b2.h, 11.0, t.text_muted, false, TextAlign::Center, true);
+            push_clipped(st, clip, b0, HitAction::OpenVaultFolder);
             push_clipped(st, clip, b1, HitAction::ChangeVaultDir);
             push_clipped(st, clip, b2, HitAction::ReloadVault);
-            y += 46.0;
+            y += 44.0;
             draw_toggle(d2d, st, clip, cx, y, cw, "Show Board & Connectors icon", "Display the Whiteboard and Graph tab in the top bar", st.cfg.show_board, HitAction::ToggleShowBoard);
+            y += 54.0;
+
+            d2d.draw_ui_text(&format!("Trash ({})", trash_items.len()), cx, y, cw - 110.0, 22.0, 12.0, t.text_bright, true, TextAlign::Left, true);
+            if !trash_items.is_empty() {
+                let er = Rect::new(cx + cw - 92.0, y, 90.0, 22.0);
+                d2d.fill_rounded(er.x, er.y, er.w, er.h, 2.0, t.control_bg);
+                d2d.draw_ui_text("Empty Trash", er.x, er.y, er.w, er.h, 10.5, t.artist_text, false, TextAlign::Center, true);
+                push_clipped(st, clip, er, HitAction::EmptyTrash);
+            }
+            y += 28.0;
+            if trash_items.is_empty() {
+                d2d.draw_ui_text("Deleted notes and books appear here for recovery.", cx, y, cw, 20.0, 11.0, t.text_dim, false, TextAlign::Left, true);
+            } else {
+                for item in trash_items {
+                    let rr = Rect::new(cx, y, cw, 30.0);
+                    d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.control_bg);
+                    let tag = if item.is_book { "Book" } else { "Note" };
+                    d2d.draw_ui_text(&format!("{} · {tag} · {}", item.display_name, item.deleted_at), rr.x + 10.0, rr.y, rr.w - 86.0, rr.h, 11.0, t.text_muted, false, TextAlign::Left, true);
+                    let res_r = Rect::new(rr.x + rr.w - 68.0, rr.y + 4.0, 62.0, 22.0);
+                    d2d.fill_rounded(res_r.x, res_r.y, res_r.w, res_r.h, 2.0, t.control_active);
+                    d2d.draw_ui_text("Restore", res_r.x, res_r.y, res_r.w, res_r.h, 10.5, t.text_bright, false, TextAlign::Center, true);
+                    push_clipped(st, clip, res_r, HitAction::RestoreTrashItem(item.id));
+                    y += 34.0;
+                }
+            }
         }
         SettingsTab::MusicSync => {
             d2d.draw_text("Music Sync", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
             y += 36.0;
             draw_toggle(d2d, st, clip, cx, y, cw, "Top-bar SMTC beat indicator", "Sync playback state with FOLIO or active Windows media session", st.cfg.smtc_enabled, HitAction::ToggleSmtcEnabled);
             y += 50.0;
-            draw_toggle(d2d, st, clip, cx, y, cw, "Headphone buddy animation", "Show a compact dancing headphone icon beside the beat visualizer", st.cfg.buddy_enabled, HitAction::ToggleBuddyEnabled);
+            draw_toggle(d2d, st, clip, cx, y, cw, "Companion headphone mode", "Show dancing headphones in the single companion slot when music plays", st.cfg.buddy_enabled, HitAction::ToggleBuddyEnabled);
             y += 50.0;
-            draw_toggle(d2d, st, clip, cx, y, cw, "Writing buddy animation", "Show a live writing companion beside the headphone buddy while typing", st.cfg.writing_buddy_enabled, HitAction::ToggleWritingBuddyEnabled);
+            draw_toggle(d2d, st, clip, cx, y, cw, "Companion writing mode", "Switch that same slot to the live pen animation while typing", st.cfg.writing_buddy_enabled, HitAction::ToggleWritingBuddyEnabled);
             y += 48.0;
-            d2d.draw_ui_text("Buddy animation style", cx, y, cw, 18.0, 11.5, t.text_muted, false, TextAlign::Left, true);
+            d2d.draw_ui_text("Companion groove style", cx, y, cw, 18.0, 11.5, t.text_muted, false, TextAlign::Left, true);
             y += 24.0;
             let bmodes = [
                 (BuddyStyle::Nod, "Nod"),
@@ -239,18 +439,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         SettingsTab::Discord => {
             d2d.draw_text("Discord Rich Presence", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
             y += 36.0;
-            draw_toggle(
-                d2d,
-                st,
-                clip,
-                cx,
-                y,
-                cw,
-                "Show status on Discord",
-                "Broadcast active Noteva activity over the local Discord desktop pipe",
-                st.cfg.discord_rpc_enabled,
-                HitAction::ToggleRpcEnabled,
-            );
+            draw_toggle(d2d, st, clip, cx, y, cw, "Show status on Discord", "Broadcast active Noteva activity over the local Discord desktop pipe", st.cfg.discord_rpc_enabled, HitAction::ToggleRpcEnabled);
             y += 50.0;
             d2d.draw_ui_text("Status detail", cx, y, cw, 18.0, 11.5, t.text_muted, false, TextAlign::Left, true);
             y += 24.0;
@@ -271,49 +460,141 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 push_clipped(st, clip, r, HitAction::SetRpcMode(*m));
             }
             y += 44.0;
-            draw_toggle(
+            draw_toggle(d2d, st, clip, cx, y, cw, "Animated writing dots", "Cycle Writing / Writing. / Writing.. / Writing... while drafting", st.cfg.discord_rpc_animated, HitAction::ToggleRpcAnimated);
+            y += 52.0;
+            d2d.draw_ui_text("Custom Client ID override (optional)", cx, y, cw, 18.0, 11.5, t.text_muted, false, TextAlign::Left, true);
+            d2d.draw_ui_text("Built-in Noteva Discord app is active by default.", cx, y + 17.0, cw, 16.0, 10.5, t.text_dim, false, TextAlign::Left, true);
+            y += 38.0;
+            draw_input_box(
                 d2d,
                 st,
                 clip,
                 cx,
                 y,
-                cw,
-                "Animated writing dots",
-                "Cycle Writing / Writing. / Writing.. / Writing... while drafting",
-                st.cfg.discord_rpc_animated,
-                HitAction::ToggleRpcAnimated,
+                cw.min(340.0),
+                &st.cfg.discord_client_id.clone(),
+                "Leave blank for built-in ID",
+                st.input_focus == InputFocus::RpcClientId,
+                HitAction::FocusRpcClientId,
             );
-            y += 52.0;
-            d2d.draw_ui_text("Custom Client ID override (optional)", cx, y, cw, 18.0, 11.5, t.text_muted, false, TextAlign::Left, true);
-            d2d.draw_ui_text("Built-in Noteva Discord app is active by default.", cx, y + 17.0, cw, 16.0, 10.5, t.text_dim, false, TextAlign::Left, true);
+        }
+        SettingsTab::SyncBackup => {
+            d2d.draw_text("Sync & Backup", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
+            y += 32.0;
+            let status_txt = match &st.sync_status {
+                SyncStatus::Idle => if st.sync_dirty { "Status: Pending local changes" } else { "Status: Ready" },
+                SyncStatus::Syncing(m) => m.as_str(),
+                SyncStatus::Synced(m) => m.as_str(),
+                SyncStatus::Error(e) => e.as_str(),
+            };
+            d2d.draw_ui_text(status_txt, cx, y, cw - 110.0, 24.0, 11.0, t.title_text, false, TextAlign::Left, true);
+            let sn_r = Rect::new(cx + cw - 98.0, y, 98.0, 24.0);
+            d2d.fill_rounded(sn_r.x, sn_r.y, sn_r.w, sn_r.h, 2.0, if st.is_hovered(sn_r) { t.settings_accent } else { t.control_active });
+            d2d.draw_ui_text("Sync Now", sn_r.x, sn_r.y, sn_r.w, sn_r.h, 10.8, if st.is_hovered(sn_r) { t.main_bg } else { t.text_bright }, true, TextAlign::Center, true);
+            push_clipped(st, clip, sn_r, HitAction::SyncNow);
+            y += 34.0;
+
+            // Google Drive / Desktop Backup Folder
+            d2d.draw_ui_text("Google Drive / Local Backup Folder", cx, y, cw, 18.0, 12.0, t.text_bright, true, TextAlign::Left, true);
+            d2d.draw_ui_text("Point at a Google Drive for Desktop folder to save encrypted .noteva archives or synced copies.", cx, y + 17.0, cw, 16.0, 10.5, t.text_dim, false, TextAlign::Left, true);
             y += 38.0;
-            let ir = Rect::new(cx, y, cw.min(340.0), 30.0);
-            let focused = st.input_focus == InputFocus::RpcClientId;
-            d2d.fill_rect(ir.x, ir.y, ir.w, ir.h, t.control_bg);
-            d2d.stroke_rect(ir.x, ir.y, ir.w, ir.h, if focused { t.title_text } else { t.divider }, 1.0);
-            let caret = if focused && (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
-            let disp = if st.cfg.discord_client_id.is_empty() && !focused {
-                "Leave blank for built-in ID".to_string()
+            let gd_txt = st
+                .cfg
+                .gdrive_backup_dir
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Not selected".to_string());
+            d2d.fill_rect(cx, y, cw, 28.0, t.control_bg);
+            d2d.draw_ui_text(&gd_txt, cx + 10.0, y, cw - 20.0, 28.0, 11.0, t.text_muted, false, TextAlign::Left, true);
+            y += 34.0;
+            let mut gx = cx;
+            let pick_r = Rect::new(gx, y, 104.0, 26.0);
+            d2d.fill_rounded(pick_r.x, pick_r.y, pick_r.w, pick_r.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("Pick Folder", pick_r.x, pick_r.y, pick_r.w, pick_r.h, 10.8, t.text_bright, false, TextAlign::Center, true);
+            push_clipped(st, clip, pick_r, HitAction::PickGDriveFolder);
+            gx += 112.0;
+            if st.cfg.gdrive_backup_dir.is_some() {
+                let enc_r = Rect::new(gx, y, 132.0, 26.0);
+                let cp_r = Rect::new(gx + 140.0, y, 102.0, 26.0);
+                let cl_r = Rect::new(gx + 250.0, y, 64.0, 26.0);
+                d2d.fill_rounded(enc_r.x, enc_r.y, enc_r.w, enc_r.h, 2.0, t.control_active);
+                d2d.fill_rounded(cp_r.x, cp_r.y, cp_r.w, cp_r.h, 2.0, t.control_bg);
+                d2d.fill_rounded(cl_r.x, cl_r.y, cl_r.w, cl_r.h, 2.0, t.control_bg);
+                d2d.draw_ui_text("Backup Encrypted", enc_r.x, enc_r.y, enc_r.w, enc_r.h, 10.8, t.text_bright, false, TextAlign::Center, true);
+                d2d.draw_ui_text("Copy Vault", cp_r.x, cp_r.y, cp_r.w, cp_r.h, 10.8, t.text_muted, false, TextAlign::Center, true);
+                d2d.draw_ui_text("Clear", cl_r.x, cl_r.y, cl_r.w, cl_r.h, 10.8, t.text_dim, false, TextAlign::Center, true);
+                push_clipped(st, clip, enc_r, HitAction::BackupGDriveNow(true));
+                push_clipped(st, clip, cp_r, HitAction::BackupGDriveNow(false));
+                push_clipped(st, clip, cl_r, HitAction::ClearGDriveFolder);
+            }
+            y += 40.0;
+            d2d.draw_line(cx, y, cx + cw, y, t.divider, 1.0);
+            y += 14.0;
+
+            // Manual single-file archive export / restore
+            d2d.draw_ui_text("Single Encrypted Archive (.noteva)", cx, y, cw, 18.0, 12.0, t.text_bright, true, TextAlign::Left, true);
+            y += 24.0;
+            let ex_r = Rect::new(cx, y, 144.0, 26.0);
+            let rs_r = Rect::new(cx + 152.0, y, 134.0, 26.0);
+            d2d.fill_rounded(ex_r.x, ex_r.y, ex_r.w, ex_r.h, 2.0, t.control_active);
+            d2d.fill_rounded(rs_r.x, rs_r.y, rs_r.w, rs_r.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("Export Encrypted", ex_r.x, ex_r.y, ex_r.w, ex_r.h, 10.8, t.text_bright, false, TextAlign::Center, true);
+            d2d.draw_ui_text("Restore Backup", rs_r.x, rs_r.y, rs_r.w, rs_r.h, 10.8, t.text_muted, false, TextAlign::Center, true);
+            push_clipped(st, clip, ex_r, HitAction::PromptExportBackup);
+            push_clipped(st, clip, rs_r, HitAction::PickRestoreBackup);
+            y += 42.0;
+            d2d.draw_line(cx, y, cx + cw, y, t.divider, 1.0);
+            y += 14.0;
+
+            // Optional GitHub CLI sync
+            draw_toggle(d2d, st, clip, cx, y, cw, "GitHub CLI sync (optional)", "Uses local git / gh CLI on demand — never stores tokens inside Noteva", st.cfg.github_sync_enabled, HitAction::ToggleGitHubSync);
+            y += 48.0;
+            let probe_lbl = if !st.gh_probe.checked {
+                "CLI status: click Check CLI"
+            } else if !st.gh_probe.git_available {
+                "git not detected"
+            } else if !st.gh_probe.gh_available {
+                "git ready · gh CLI not installed"
+            } else if st.gh_probe.active_account.is_empty() {
+                "git + gh ready · not signed in"
             } else {
-                format!("{}{caret}", st.cfg.discord_client_id)
+                "Active gh CLI account"
             };
             d2d.draw_ui_text(
-                &disp,
-                ir.x + 10.0,
-                ir.y,
-                ir.w - 20.0,
-                ir.h,
-                11.5,
-                if st.cfg.discord_client_id.is_empty() && !focused { t.text_dim } else { t.text_bright },
+                &if st.gh_probe.active_account.is_empty() { probe_lbl.to_string() } else { format!("{probe_lbl}: {}", st.gh_probe.active_account) },
+                cx,
+                y,
+                cw - 110.0,
+                22.0,
+                10.8,
+                t.text_muted,
                 false,
                 TextAlign::Left,
                 true,
             );
-            push_clipped(st, clip, ir, HitAction::FocusRpcClientId);
+            let chk_r = Rect::new(cx + cw - 92.0, y, 90.0, 22.0);
+            d2d.fill_rounded(chk_r.x, chk_r.y, chk_r.w, chk_r.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("Check CLI", chk_r.x, chk_r.y, chk_r.w, chk_r.h, 10.5, t.text_bright, false, TextAlign::Center, true);
+            push_clipped(st, clip, chk_r, HitAction::ProbeGitHub);
+            y += 28.0;
+
+            let hw = (cw - 10.0) * 0.5;
+            d2d.draw_ui_text("Repo (owner/name)", cx, y, hw, 15.0, 10.2, t.text_dim, false, TextAlign::Left, true);
+            d2d.draw_ui_text("Expected gh account (optional)", cx + hw + 10.0, y, hw, 15.0, 10.2, t.text_dim, false, TextAlign::Left, true);
+            y += 17.0;
+            draw_input_box(d2d, st, clip, cx, y, hw, &st.cfg.github_repo.clone(), "owner/private-notes", st.input_focus == InputFocus::GitHubRepo, HitAction::FocusGitHubRepo);
+            draw_input_box(d2d, st, clip, cx + hw + 10.0, y, hw, &st.cfg.github_account.clone(), "username", st.input_focus == InputFocus::GitHubAccount, HitAction::FocusGitHubAccount);
+            y += 38.0;
+            draw_toggle(d2d, st, clip, cx, y, cw, "Auto-sync on app close", "Run background backup/sync once when exiting if notes changed", st.cfg.sync_on_close, HitAction::ToggleSyncOnClose);
+            y += 48.0;
+            let sy_r = Rect::new(cx, y, 114.0, 26.0);
+            d2d.fill_rounded(sy_r.x, sy_r.y, sy_r.w, sy_r.h, 2.0, t.control_active);
+            d2d.draw_ui_text("Sync GitHub Now", sy_r.x, sy_r.y, sy_r.w, sy_r.h, 10.8, t.text_bright, false, TextAlign::Center, true);
+            push_clipped(st, clip, sy_r, HitAction::SyncGitHubNow);
         }
         SettingsTab::Security => {
-            d2d.draw_text("Lock & Backup", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
-            y += 36.0;
+            d2d.draw_text("Lock & Security", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
+            y += 34.0;
             let locked_cfg = st.cfg.vault_lock_hash.is_some();
             d2d.draw_ui_text(
                 if locked_cfg { "App password lock is enabled." } else { "App password lock is off." },
@@ -327,13 +608,37 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 TextAlign::Left,
                 true,
             );
-            y += 28.0;
+            let enc_n = st.vault.encrypted_book_count();
+            d2d.draw_ui_text(
+                &format!("{enc_n} encrypted book(s) on disk (AES-256-GCM). Lock individual books from their ⋮ menu."),
+                cx,
+                y + 20.0,
+                cw,
+                18.0,
+                10.5,
+                t.text_dim,
+                false,
+                TextAlign::Left,
+                true,
+            );
+            y += 48.0;
             let mut bx = cx;
-            let b_set = Rect::new(bx, y, 128.0, 28.0);
+            let b_set = Rect::new(bx, y, 134.0, 28.0);
             d2d.fill_rounded(b_set.x, b_set.y, b_set.w, b_set.h, 2.0, t.control_bg);
-            d2d.draw_ui_text(if locked_cfg { "Change Password" } else { "Set Password" }, b_set.x, b_set.y, b_set.w, b_set.h, 11.0, t.text_bright, false, TextAlign::Center, true);
-            push_clipped(st, clip, b_set, HitAction::PromptSetLock);
-            bx += 136.0;
+            d2d.draw_ui_text(
+                if locked_cfg { "Change Password" } else { "Set Password" },
+                b_set.x,
+                b_set.y,
+                b_set.w,
+                b_set.h,
+                11.0,
+                t.text_bright,
+                false,
+                TextAlign::Center,
+                true,
+            );
+            push_clipped(st, clip, b_set, if locked_cfg { HitAction::PromptChangeLock } else { HitAction::PromptSetLock });
+            bx += 142.0;
             if locked_cfg {
                 let b_lk = Rect::new(bx, y, 88.0, 28.0);
                 d2d.fill_rounded(b_lk.x, b_lk.y, b_lk.w, b_lk.h, 2.0, t.control_bg);
@@ -348,24 +653,27 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             y += 48.0;
             d2d.draw_line(cx, y, cx + cw, y, t.divider, 1.0);
             y += 18.0;
-            d2d.draw_ui_text("Encrypted Vault Backup (.noteva)", cx, y, cw, 20.0, 12.0, t.text_bright, false, TextAlign::Left, true);
-            d2d.draw_ui_text("AES-256-GCM + Argon2id single archive safe for Google Drive or private Git.", cx, y + 18.0, cw, 18.0, 10.5, t.text_dim, false, TextAlign::Left, true);
-            y += 44.0;
-            let ex_r = Rect::new(cx, y, 148.0, 28.0);
-            let rs_r = Rect::new(cx + 156.0, y, 138.0, 28.0);
-            d2d.fill_rounded(ex_r.x, ex_r.y, ex_r.w, ex_r.h, 2.0, t.control_active);
-            d2d.fill_rounded(rs_r.x, rs_r.y, rs_r.w, rs_r.h, 2.0, t.control_bg);
-            d2d.draw_ui_text("Export Encrypted", ex_r.x, ex_r.y, ex_r.w, ex_r.h, 11.0, t.text_bright, false, TextAlign::Center, true);
-            d2d.draw_ui_text("Restore Backup", rs_r.x, rs_r.y, rs_r.w, rs_r.h, 11.0, t.text_muted, false, TextAlign::Center, true);
-            push_clipped(st, clip, ex_r, HitAction::PromptExportBackup);
-            push_clipped(st, clip, rs_r, HitAction::PickRestoreBackup);
+            let lock_lbl = if st.cfg.auto_lock_minutes == 0 {
+                "Idle auto-lock: Off (manual only)".to_string()
+            } else {
+                format!("Idle auto-lock: {} min", st.cfg.auto_lock_minutes)
+            };
+            d2d.draw_ui_text(&lock_lbl, cx, y, cw - 90.0, 26.0, 12.0, t.text_bright, false, TextAlign::Left, true);
+            let m_r = Rect::new(cx + cw - 76.0, y, 34.0, 26.0);
+            let p_r = Rect::new(cx + cw - 36.0, y, 34.0, 26.0);
+            d2d.fill_rounded(m_r.x, m_r.y, m_r.w, m_r.h, 2.0, t.control_bg);
+            d2d.fill_rounded(p_r.x, p_r.y, p_r.w, p_r.h, 2.0, t.control_bg);
+            d2d.draw_ui_text("-", m_r.x, m_r.y, m_r.w, m_r.h, 14.0, t.text_bright, true, TextAlign::Center, true);
+            d2d.draw_ui_text("+", p_r.x, p_r.y, p_r.w, p_r.h, 14.0, t.text_bright, true, TextAlign::Center, true);
+            push_clipped(st, clip, m_r, HitAction::AdjAutoLockMinutes(-5));
+            push_clipped(st, clip, p_r, HitAction::AdjAutoLockMinutes(5));
         }
         SettingsTab::About => {
             d2d.draw_text("About Noteva", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
             y += 34.0;
-            d2d.draw_ui_text("Version 1.0.0", cx, y, cw, 20.0, 12.0, t.text_bright, false, TextAlign::Left, true);
+            d2d.draw_ui_text("Version 1.0.1", cx, y, cw, 20.0, 12.0, t.text_bright, false, TextAlign::Left, true);
             y += 24.0;
-            d2d.draw_ui_text("Offline desktop writing, journaling, and book-drafting app using plain Markdown files.", cx, y, cw, 20.0, 11.5, t.text_muted, false, TextAlign::Left, true);
+            d2d.draw_ui_text("Offline desktop writing, journaling, and book-drafting app using Markdown files.", cx, y, cw, 20.0, 11.5, t.text_muted, false, TextAlign::Left, true);
             y += 24.0;
             d2d.draw_ui_text("Built with Rust, Win32, Direct2D, and DirectWrite.", cx, y, cw, 20.0, 11.5, t.text_dim, false, TextAlign::Left, true);
         }

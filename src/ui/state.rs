@@ -1,12 +1,15 @@
 use crate::core::config::{AppConfig, BgStyle, BuddyStyle};
+use crate::core::sync::{GitHubProbe, SyncStatus, SyncWorker};
 use crate::core::vault::Vault;
 use crate::integrations::discord_rpc::{DiscordRpc, RpcMode};
 use crate::integrations::smtc_reader::{MediaSnapshot, SmtcReader};
+use crate::integrations::spellcheck::SpellChecker;
 use crate::ui::theme::{Rgba, Theme};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Rect {
@@ -43,18 +46,60 @@ pub enum EditorMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideTab {
+    Info,
+    Outline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardMode {
     Whiteboard,
     Graph,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardTool {
+    Pen,
+    Eraser,
+    Line,
+    Box,
+}
+
+pub const SPEC_BINS: usize = 36;
+
+#[derive(Debug, Clone)]
+pub enum BoardItem {
+    Stroke {
+        color: Rgba,
+        pts: Vec<(f32, f32)>,
+    },
+    Line {
+        color: Rgba,
+        a: (f32, f32),
+        b: (f32, f32),
+    },
+    BoxRect {
+        color: Rgba,
+        a: (f32, f32),
+        b: (f32, f32),
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphScope {
+    CurrentBook,
+    AllVault,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     Appearance,
     Typography,
+    Writing,
     Vault,
     MusicSync,
     Discord,
+    SyncBackup,
     Security,
     About,
 }
@@ -63,9 +108,12 @@ pub enum SettingsTab {
 pub enum InputFocus {
     None,
     Editor,
+    TitleEdit,
     ModalText,
     LockPass,
     RpcClientId,
+    GitHubRepo,
+    GitHubAccount,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,9 +121,33 @@ pub enum ModalKind {
     NewBook,
     NewChapter(String),
     NewStory,
+    NewScript,
+    NewDocument,
+    RenameBook(String),
+    RenameNote(PathBuf),
+    ConfirmDeleteBook(String, String),
+    ConfirmDeleteNote(PathBuf, String),
     SetLockPass,
+    VerifyOldPassForChange,
+    NewLockPassAfterVerify(String),
+    EncryptBook(String),
+    UnlockBook(String),
+    RemoveBookEncryption(String),
     ExportBackup,
+    ExportBookBackup(String),
     RestoreBackup(PathBuf),
+    LinkNoteFromGraph(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub enum ContextMenuKind {
+    Attachment(String),
+    Editor {
+        spell_span: Option<(usize, usize, String)>,
+        suggestions: Vec<String>,
+    },
+    Book(String),
+    Note(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -100,26 +172,54 @@ pub enum HitAction {
     PromptNewBook,
     PromptNewChapter(String),
     PromptNewStory,
+    PromptNewScript,
+    PromptNewDocument,
     NewTodayJournal,
-    DeleteNote(PathBuf),
+    PromptRenameBook(String),
+    PromptRenameNote(PathBuf),
+    PromptDeleteBook(String, String),
+    PromptDeleteNote(PathBuf, String),
+    ToggleNoteDone(PathBuf),
+    ToggleBookSync(String),
+    PromptEncryptBook(String),
+    PromptUnlockBook(String),
+    LockBookNow(String),
+    PromptRemoveBookEncryption(String),
+    PromptBackupBook(String),
+    OpenBookMenu(String, f32, f32),
+    OpenNoteMenu(PathBuf, f32, f32),
 
     SetEditorMode(EditorMode),
+    SetSideTab(SideTab),
     FormatBold,
     FormatItalic,
     FormatHighlight,
     FormatH1,
     FormatH2,
     FormatQuote,
+    FormatBullet,
+    FormatNumbered,
+    FormatCheck,
+    InsertDivider,
     InsertDate,
     InsertLink,
     AttachImage,
     TagAttachmentAtCaret(String),
     RemoveAttachmentTag(String),
-    ScrollToAttachment(usize),
+    ScrollToLine(usize),
+    ReplaceSpellWord(usize, usize, String),
+    AcceptGhostSuggestion,
+    StartTitleEdit,
     SaveNow,
 
     SetBoardMode(BoardMode),
+    SetBoardTool(BoardTool),
+    SetBoardColor(usize),
+    BoardUndo,
+    BoardRedo,
     ClearBoard,
+    SetGraphScope(GraphScope),
+    PromptLinkNote(PathBuf),
 
     SettingsTab(SettingsTab),
     SetTheme(String),
@@ -129,6 +229,11 @@ pub enum HitAction {
     ToggleRounded,
     AdjScale(i8),
     ToggleShowBoard,
+    ToggleSpellcheck,
+    CycleSpellLang,
+    ToggleTemplates,
+    ToggleChapterProgress,
+    AdjWordGoal(i32),
     ToggleSmtcEnabled,
     ToggleBuddyEnabled,
     SetBuddyStyle(BuddyStyle),
@@ -138,8 +243,26 @@ pub enum HitAction {
     ToggleRpcAnimated,
     FocusRpcClientId,
     ChangeVaultDir,
+    OpenVaultFolder,
+    OpenTemplatesFolder,
     ReloadVault,
+    RestoreTrashItem(String),
+    EmptyTrash,
+
+    AdjAutoLockMinutes(i32),
+    PickGDriveFolder,
+    ClearGDriveFolder,
+    BackupGDriveNow(bool),
+    ToggleGitHubSync,
+    FocusGitHubRepo,
+    FocusGitHubAccount,
+    ProbeGitHub,
+    SyncGitHubNow,
+    SyncNow,
+    ToggleSyncOnClose,
+
     PromptSetLock,
+    PromptChangeLock,
     RemoveLock,
     LockNow,
     PromptExportBackup,
@@ -148,6 +271,8 @@ pub enum HitAction {
     ModalCancel,
     ModalSubmit,
     UnlockSubmit,
+    ToggleShowLockPass,
+    ToggleShowModalPass,
 }
 
 pub struct AppState {
@@ -157,7 +282,10 @@ pub struct AppState {
     pub view: View,
     pub prev_view: View,
     pub editor_mode: EditorMode,
+    pub side_tab: SideTab,
     pub board_mode: BoardMode,
+    pub board_tool: BoardTool,
+    pub graph_scope: GraphScope,
     pub settings_tab: SettingsTab,
     pub focus_mode: bool,
 
@@ -175,6 +303,10 @@ pub struct AppState {
     pub redo_stack: Vec<(String, usize)>,
     pub dragging_editor: bool,
     pub caret_blink_at: Instant,
+    pub ime_composing: String,
+    pub active_ghost: Option<&'static str>,
+    pub title_edit_text: String,
+    pub title_edit_rect: Rect,
 
     // Scrolls
     pub scroll_list: f32,
@@ -186,20 +318,42 @@ pub struct AppState {
     pub cover_ambient: HashMap<String, (ID2D1Bitmap, Rgba)>,
     pub image_cache: HashMap<String, Option<ID2D1Bitmap>>,
     pub attach_preview_rect: Rect,
-    pub ctx_menu: Option<(f32, f32, Option<String>)>,
+    pub ctx_menu: Option<(f32, f32, ContextMenuKind)>,
 
-    // Whiteboard strokes
-    pub strokes: Vec<Vec<(f32, f32)>>,
+    // Whiteboard shapes & history
+    pub board_items: Vec<BoardItem>,
+    pub board_undo: Vec<Vec<BoardItem>>,
+    pub board_redo: Vec<Vec<BoardItem>>,
+    pub board_color_idx: usize,
+    pub board_erased_in_drag: bool,
     pub drawing_board: bool,
+    pub board_drag_start: (f32, f32),
     pub board_rect: Rect,
 
-    // Modal & Lock screen
+    // Modal, App Lock, and Per-Book In-Memory Encryption Keys
     pub input_focus: InputFocus,
     pub modal: Option<ModalKind>,
     pub modal_text: String,
+    pub modal_error: String,
+    pub show_modal_pass: bool,
     pub locked: bool,
     pub lock_input: String,
     pub lock_error: String,
+    pub show_lock_pass: bool,
+    pub auth_checking: bool,
+    pub auth_rx: Option<std::sync::mpsc::Receiver<(bool, Zeroizing<String>)>>,
+    pub session_passphrase: Option<Zeroizing<String>>,
+    pub book_keys: HashMap<String, Zeroizing<[u8; 32]>>,
+    pub last_activity_at: Instant,
+
+    // Spellchecker (Windows built-in COM API)
+    pub spell: SpellChecker,
+
+    // Background Sync & Backup Worker
+    pub sync_worker: SyncWorker,
+    pub sync_status: SyncStatus,
+    pub sync_dirty: bool,
+    pub gh_probe: GitHubProbe,
 
     // Animations, tooltips, hit zones, toast
     pub home_anim_start: Option<Instant>,
@@ -214,6 +368,7 @@ pub struct AppState {
     pub smtc: SmtcReader,
     pub media: MediaSnapshot,
     pub spec_phase: f32,
+    pub spec_bars: [f32; SPEC_BINS],
     pub spec_rect: Rect,
     pub write_phase: f32,
     pub write_buddy_was_active: bool,
@@ -244,6 +399,14 @@ impl AppState {
 
     pub fn show_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    pub fn touch_activity(&mut self) {
+        self.last_activity_at = Instant::now();
+    }
+
+    pub fn is_book_unlocked(&self, slug: &str) -> bool {
+        !self.vault.is_book_encrypted(slug) || self.book_keys.contains_key(slug)
     }
 
     pub fn home_anim_progress(&self) -> Option<f32> {
@@ -284,6 +447,14 @@ impl AppState {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+    }
+
+    pub fn push_board_undo(&mut self) {
+        self.board_undo.push(self.board_items.clone());
+        if self.board_undo.len() > 40 {
+            self.board_undo.remove(0);
+        }
+        self.board_redo.clear();
     }
 
     pub fn active_note_entry(&self) -> Option<&crate::core::vault::NoteEntry> {

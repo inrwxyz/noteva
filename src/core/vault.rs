@@ -1,14 +1,22 @@
+use crate::core::crypto::{
+    b64_decode, b64_encode, decrypt_bytes_with_key, derive_key, encrypt_bytes_with_key,
+    generate_salt,
+};
+use crate::core::templates::{ensure_default_templates, load_template};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteKind {
     BookChapter,
     Journal,
     Story,
+    Script,
+    Document,
     General,
 }
 
@@ -19,6 +27,10 @@ pub struct BookMeta {
     pub subtitle: String,
     pub cover: Option<String>,
     pub created: String,
+    pub encrypted: bool,
+    pub enc_salt_b64: Option<String>,
+    pub sync_enabled: bool,
+    pub word_goal: usize,
 }
 
 impl Default for BookMeta {
@@ -28,6 +40,10 @@ impl Default for BookMeta {
             subtitle: String::new(),
             cover: None,
             created: today_iso(),
+            encrypted: false,
+            enc_salt_b64: None,
+            sync_enabled: false,
+            word_goal: 500,
         }
     }
 }
@@ -37,6 +53,8 @@ pub struct BookInfo {
     pub slug: String,
     pub meta: BookMeta,
     pub chapter_count: usize,
+    pub done_count: usize,
+    pub total_words: usize,
     pub cover_path: Option<PathBuf>,
 }
 
@@ -51,6 +69,17 @@ pub struct NoteEntry {
     pub date: String,
     pub word_count: usize,
     pub links: Vec<String>,
+    pub encrypted: bool,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrashItem {
+    pub id: String,
+    pub original_rel: String,
+    pub display_name: String,
+    pub is_book: bool,
+    pub deleted_at: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -59,6 +88,8 @@ pub struct Vault {
     pub books: Vec<BookInfo>,
     pub notes: Vec<NoteEntry>,
 }
+
+const DONE_MARKER: &str = "<!-- noteva:done -->";
 
 pub fn today_iso() -> String {
     let st = unsafe { GetLocalTime() };
@@ -96,7 +127,37 @@ pub fn slugify(name: &str) -> String {
 }
 
 pub fn count_words(text: &str) -> usize {
-    text.split_whitespace().count()
+    let mut cleaned = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        cleaned.push_str(&rest[..start]);
+        if let Some(end_rel) = rest[start + 4..].find("-->") {
+            cleaned.push(' ');
+            rest = &rest[start + 4 + end_rel + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    cleaned.push_str(rest);
+    cleaned.split_whitespace().count()
+}
+
+pub fn is_note_done(text: &str) -> bool {
+    text.lines().any(|l| l.trim() == DONE_MARKER)
+}
+
+pub fn toggle_done_marker(text: &str) -> String {
+    if is_note_done(text) {
+        text.lines()
+            .filter(|l| l.trim() != DONE_MARKER)
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else if text.ends_with('\n') {
+        format!("{text}{DONE_MARKER}\n")
+    } else {
+        format!("{text}\n{DONE_MARKER}\n")
+    }
 }
 
 pub fn extract_wikilinks(text: &str) -> Vec<String> {
@@ -148,7 +209,8 @@ pub fn active_image_tag_index(text: &str, scroll_ratio: f32) -> Option<usize> {
         return None;
     }
     let total_lines = text.lines().count().max(1);
-    let view_line = (scroll_ratio.clamp(0.0, 1.0) * total_lines.saturating_sub(1) as f32).round() as usize;
+    let view_line =
+        (scroll_ratio.clamp(0.0, 1.0) * total_lines.saturating_sub(1) as f32).round() as usize;
     let mut best_idx = 0usize;
     let mut best_dist = usize::MAX;
     for (i, (line_idx, _)) in tags.iter().enumerate() {
@@ -161,6 +223,37 @@ pub fn active_image_tag_index(text: &str, scroll_ratio: f32) -> Option<usize> {
     Some(best_idx)
 }
 
+fn note_stem_from_path(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("note");
+    if let Some(base) = name.strip_suffix(".md.enc") {
+        base.to_string()
+    } else if let Some(base) = name.strip_suffix(".md") {
+        base.to_string()
+    } else {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("note")
+            .to_string()
+    }
+}
+
+fn is_enc_note_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase().ends_with(".md.enc"))
+        .unwrap_or(false)
+}
+
+fn is_plain_md_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase().ends_with(".md"))
+        .unwrap_or(false)
+}
+
 fn title_from_content_or_stem(content: &str, stem: &str) -> String {
     for line in content.lines() {
         let tr = line.trim();
@@ -170,14 +263,85 @@ fn title_from_content_or_stem(content: &str, stem: &str) -> String {
                 return clean.to_string();
             }
         }
-        if !tr.is_empty() {
+        if !tr.is_empty() && !tr.starts_with("<!--") {
             break;
         }
     }
-    stem.replace(['-', '_'], " ")
+    stem_to_display_title(stem)
 }
 
-fn parse_date_from_stem_or_meta(stem: &str, path: &Path) -> String {
+fn replace_leading_h1(content: &str, new_title: &str) -> Option<String> {
+    let mut offset = 0usize;
+    for seg in content.split_inclusive('\n') {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() || trimmed.starts_with("<!--") {
+            offset += seg.len();
+            continue;
+        }
+        if trimmed.starts_with("# ") {
+            let ending = if seg.ends_with("\r\n") {
+                "\r\n"
+            } else if seg.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            let mut out = String::with_capacity(content.len() + new_title.len());
+            out.push_str(&content[..offset]);
+            out.push_str("# ");
+            out.push_str(new_title);
+            out.push_str(ending);
+            out.push_str(&content[offset + seg.len()..]);
+            return Some(out);
+        }
+        return None;
+    }
+    None
+}
+
+fn stem_to_display_title(stem: &str) -> String {
+    // Keep ISO dates (YYYY-MM-DD) formatted with hyphens.
+    let bytes = stem.as_bytes();
+    if bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[..4].iter().all(|b| b.is_ascii_digit())
+        && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+        && bytes[8..10].iter().all(|b| b.is_ascii_digit())
+    {
+        return stem.to_string();
+    }
+    // Strip leading numeric ordering prefix like "01-" when displaying chapter titles.
+    let stripped = if stem.len() > 3
+        && stem.as_bytes()[0].is_ascii_digit()
+        && stem.as_bytes()[1].is_ascii_digit()
+        && stem.as_bytes()[2] == b'-'
+    {
+        &stem[3..]
+    } else {
+        stem
+    };
+    let mut out = String::new();
+    for (i, part) in stripped.split(['-', '_']).filter(|s| !s.is_empty()).enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let mut chars = part.chars();
+        if let Some(c) = chars.next() {
+            for uc in c.to_uppercase() {
+                out.push(uc);
+            }
+            out.push_str(chars.as_str());
+        }
+    }
+    if out.is_empty() {
+        stem.replace(['-', '_'], " ")
+    } else {
+        out
+    }
+}
+
+fn parse_date_from_stem_or_meta(stem: &str) -> String {
     let bytes = stem.as_bytes();
     if bytes.len() >= 10
         && bytes[4] == b'-'
@@ -188,13 +352,65 @@ fn parse_date_from_stem_or_meta(stem: &str, path: &Path) -> String {
     {
         return stem[..10].to_string();
     }
-    let _ = path;
     today_iso()
+}
+
+fn safe_unique_filename(dir: &Path, base: &str, ext: &str) -> PathBuf {
+    let mut target = dir.join(format!("{base}.{ext}"));
+    let mut k = 2usize;
+    while target.exists() {
+        target = dir.join(format!("{base}-{k}.{ext}"));
+        k += 1;
+    }
+    target
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn move_path_safe(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Some(parent) = dst.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    if src.is_dir() {
+        copy_dir_all(src, dst).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(src).map_err(|e| e.to_string())?;
+    } else {
+        fs::copy(src, dst).map_err(|e| e.to_string())?;
+        fs::remove_file(src).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn decode_salt_b64(b64: &str) -> Result<[u8; 16], String> {
+    let bytes = b64_decode(b64)?;
+    if bytes.len() != 16 {
+        return Err("Invalid encryption salt length".to_string());
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&bytes);
+    Ok(salt)
 }
 
 impl Vault {
     pub fn open(root: PathBuf) -> Self {
         let _ = fs::create_dir_all(&root);
+        ensure_default_templates(&root);
         let mut vault = Self {
             root,
             books: Vec::new(),
@@ -222,26 +438,23 @@ impl Vault {
             subtitle: "Chapters & memories".to_string(),
             cover: None,
             created: today.clone(),
+            ..Default::default()
         };
         if let Ok(json) = serde_json::to_string_pretty(&meta) {
             let _ = fs::write(book_dir.join("meta.json"), json);
         }
 
         let ch1 = format!(
-            "# Chapter 01 - Beginnings\n\n\
-            Every book starts with a quiet first page.\n\n\
-            Use **bold**, *italic*, or ==highlight== to mark lines that matter, and connect related notes with [[{today}]] or [[The Night Platform]].\n\n\
+            "Every book starts with a quiet first page.\n\n\
+            Use **bold**, *italic*, or ==highlight== to mark lines that matter, and connect related notes with [[{today}]] or [[the-night-platform]].\n\n\
             > Stored as plain Markdown so any editor or Obsidian vault can read it directly.\n"
         );
-        let ch2 = "# Chapter 02 - Building Things\n\n\
-            Notes on late-night projects, ideas, and tools built along the way.\n\n\
+        let ch2 = "Notes on late-night projects, ideas, and tools built along the way.\n\n\
             Link back to [[01-beginnings]] anytime.\n";
         let daily = format!(
-            "# {today}\n\n\
-            First entry inside Noteva. Continue drafting [[01-beginnings]] when ready.\n"
+            "First entry inside Noteva. Continue drafting [[01-beginnings]] when ready.\n"
         );
-        let story = "# The Night Platform\n\n\
-            Rain lingered on the glass long after the last train pulled away. Only the station clock moved across the quiet platform.\n\n\
+        let story = "Rain lingered on the glass long after the last train pulled away. Only the station clock moved across the quiet platform.\n\n\
             Related draft: [[01-beginnings]].\n";
 
         let _ = fs::write(book_dir.join("01-beginnings.md"), ch1);
@@ -251,13 +464,18 @@ impl Vault {
     }
 
     pub fn reload(&mut self) {
+        self.reload_with_keys(&HashMap::new());
+    }
+
+    pub fn reload_with_keys(&mut self, book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) {
         self.books.clear();
         self.notes.clear();
         let books_root = self.root.join("books");
         let mut book_titles: HashMap<String, String> = HashMap::new();
 
         if let Ok(rd) = fs::read_dir(&books_root) {
-            let mut dirs_sorted: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            let mut dirs_sorted: Vec<PathBuf> =
+                rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
             dirs_sorted.sort();
             for bdir in dirs_sorted {
                 let slug = bdir
@@ -265,14 +483,7 @@ impl Vault {
                     .and_then(|s| s.to_str())
                     .unwrap_or("book")
                     .to_string();
-                let meta_path = bdir.join("meta.json");
-                let meta: BookMeta = fs::read_to_string(&meta_path)
-                    .ok()
-                    .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-                    .unwrap_or_else(|| BookMeta {
-                        title: slug.replace('-', " "),
-                        ..Default::default()
-                    });
+                let meta = self.read_book_meta(&slug);
                 let cover_path = meta
                     .cover
                     .as_ref()
@@ -284,47 +495,53 @@ impl Vault {
                 if let Ok(crd) = fs::read_dir(&bdir) {
                     for e in crd.flatten() {
                         let p = e.path();
-                        if p.is_file()
-                            && p.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false)
-                        {
+                        if p.is_file() && (is_plain_md_file(&p) || is_enc_note_file(&p)) {
                             ch_files.push(p);
                         }
                     }
                 }
                 ch_files.sort();
                 let ch_count = ch_files.len();
+                let mut done_count = 0usize;
+                let mut total_words = 0usize;
                 for p in ch_files {
-                    self.push_note(&p, NoteKind::BookChapter, &slug, &meta.title);
+                    self.push_note(&p, NoteKind::BookChapter, &slug, &meta.title, book_keys);
+                    if let Some(last) = self.notes.last() {
+                        if last.done {
+                            done_count += 1;
+                        }
+                        total_words += last.word_count;
+                    }
                 }
                 self.books.push(BookInfo {
                     slug,
                     meta,
                     chapter_count: ch_count,
+                    done_count,
+                    total_words,
                     cover_path,
                 });
             }
         }
 
-        // Journal entries
-        self.scan_md_dir(&self.root.join("journal"), NoteKind::Journal, "journal", "Daily Journal");
-        // Stories
-        self.scan_md_dir(&self.root.join("stories"), NoteKind::Story, "stories", "Stories");
-        // Root-level markdown files (supports pointing directly at an existing Obsidian vault!)
+        self.scan_md_dir(&self.root.join("journal"), NoteKind::Journal, "journal", "Daily Journal", book_keys);
+        self.scan_md_dir(&self.root.join("stories"), NoteKind::Story, "stories", "Stories", book_keys);
+        self.scan_md_dir(&self.root.join("scripts"), NoteKind::Script, "scripts", "Scripts", book_keys);
+        self.scan_md_dir(&self.root.join("documents"), NoteKind::Document, "documents", "Documents", book_keys);
+
+        // Root-level Markdown files (supports opening an existing Obsidian vault directly).
         if let Ok(rd) = fs::read_dir(&self.root) {
             let mut root_files: Vec<PathBuf> = rd
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false)
-                })
+                .filter(|p| p.is_file() && is_plain_md_file(p))
                 .collect();
             root_files.sort();
             for p in root_files {
-                self.push_note(&p, NoteKind::General, "vault", "Notes");
+                self.push_note(&p, NoteKind::General, "vault", "Notes", book_keys);
             }
         }
-        // Scan extra top-level subfolders (skip books/journal/stories/hidden folders)
+        // Scan extra top-level subfolders (skip built-in, hidden, and templates folders).
         if let Ok(rd) = fs::read_dir(&self.root) {
             for e in rd.flatten() {
                 let p = e.path();
@@ -333,18 +550,28 @@ impl Vault {
                 }
                 let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                 if name.starts_with('.')
-                    || matches!(name.to_ascii_lowercase().as_str(), "books" | "journal" | "stories" | "assets")
+                    || matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "books" | "journal" | "stories" | "scripts" | "documents" | "assets" | "templates"
+                    )
                 {
                     continue;
                 }
                 if !book_titles.contains_key(name) {
-                    self.scan_md_dir(&p, NoteKind::General, name, name);
+                    self.scan_md_dir(&p, NoteKind::General, name, name, book_keys);
                 }
             }
         }
     }
 
-    fn scan_md_dir(&mut self, dir: &Path, kind: NoteKind, slug: &str, title: &str) {
+    fn scan_md_dir(
+        &mut self,
+        dir: &Path,
+        kind: NoteKind,
+        slug: &str,
+        title: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) {
         let Ok(rd) = fs::read_dir(dir) else {
             return;
         };
@@ -352,26 +579,41 @@ impl Vault {
         entries.sort();
         for p in entries {
             if p.is_dir() {
-                self.scan_md_dir(&p, kind, slug, title);
-            } else if p.is_file()
-                && p.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false)
-            {
-                self.push_note(&p, kind, slug, title);
+                self.scan_md_dir(&p, kind, slug, title, book_keys);
+            } else if p.is_file() && is_plain_md_file(&p) {
+                self.push_note(&p, kind, slug, title, book_keys);
             }
         }
     }
 
-    fn push_note(&mut self, path: &Path, kind: NoteKind, book_slug: &str, book_title: &str) {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("note")
-            .to_string();
-        let content = fs::read_to_string(path).unwrap_or_default();
-        let title = title_from_content_or_stem(&content, &stem);
-        let date = parse_date_from_stem_or_meta(&stem, path);
+    fn push_note(
+        &mut self,
+        path: &Path,
+        kind: NoteKind,
+        book_slug: &str,
+        book_title: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) {
+        let stem = note_stem_from_path(path);
+        let encrypted = is_enc_note_file(path);
+        let content = if encrypted {
+            book_keys
+                .get(book_slug)
+                .and_then(|k| fs::read(path).ok().and_then(|b| decrypt_bytes_with_key(k, &b).ok()))
+                .and_then(|plain| String::from_utf8(plain.to_vec()).ok())
+                .unwrap_or_default()
+        } else {
+            fs::read_to_string(path).unwrap_or_default()
+        };
+        let title = if encrypted && content.is_empty() {
+            stem_to_display_title(&stem)
+        } else {
+            title_from_content_or_stem(&content, &stem)
+        };
+        let date = parse_date_from_stem_or_meta(&stem);
         let word_count = count_words(&content);
         let links = extract_wikilinks(&content);
+        let done = is_note_done(&content);
         self.notes.push(NoteEntry {
             path: path.to_path_buf(),
             stem,
@@ -382,27 +624,308 @@ impl Vault {
             date,
             word_count,
             links,
+            encrypted,
+            done,
         });
     }
 
-    pub fn read_note(&self, path: &Path) -> String {
-        fs::read_to_string(path).unwrap_or_default()
+    pub fn read_book_meta(&self, slug: &str) -> BookMeta {
+        let meta_path = self.root.join("books").join(slug).join("meta.json");
+        fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_else(|| BookMeta {
+                title: stem_to_display_title(slug),
+                ..Default::default()
+            })
     }
 
-    pub fn save_note(&mut self, path: &Path, content: &str) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(path, content).map_err(|e| e.to_string())?;
-        if let Some(n) = self.notes.iter_mut().find(|n| n.path == path) {
-            n.title = title_from_content_or_stem(content, &n.stem);
-            n.word_count = count_words(content);
-            n.links = extract_wikilinks(content);
+    fn write_book_meta(&self, slug: &str, meta: &BookMeta) -> Result<(), String> {
+        let dir = self.root.join("books").join(slug);
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
+        fs::write(dir.join("meta.json"), json).map_err(|e| e.to_string())
+    }
+
+    pub fn book_slug_for_path(&self, path: &Path) -> Option<String> {
+        self.notes
+            .iter()
+            .find(|n| n.path == path)
+            .map(|n| n.book_slug.clone())
+    }
+
+    pub fn is_book_encrypted(&self, slug: &str) -> bool {
+        self.books
+            .iter()
+            .find(|b| b.slug == slug)
+            .map(|b| b.meta.encrypted)
+            .unwrap_or(false)
+    }
+
+    pub fn encrypted_book_count(&self) -> usize {
+        self.books.iter().filter(|b| b.meta.encrypted).count()
+    }
+
+    pub fn derive_book_key(&self, slug: &str, passphrase: &str) -> Result<Zeroizing<[u8; 32]>, String> {
+        let meta = self.read_book_meta(slug);
+        let salt_b64 = meta
+            .enc_salt_b64
+            .as_deref()
+            .ok_or("Missing book encryption salt")?;
+        let salt = decode_salt_b64(salt_b64)?;
+        derive_key(passphrase, &salt)
+    }
+
+    pub fn verify_book_key(&self, slug: &str, key: &[u8; 32]) -> Result<(), String> {
+        let bdir = self.root.join("books").join(slug);
+        if let Ok(rd) = fs::read_dir(&bdir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() && is_enc_note_file(&p) {
+                    let blob = fs::read(&p).map_err(|e| e.to_string())?;
+                    decrypt_bytes_with_key(key, &blob)?;
+                    return Ok(());
+                }
+            }
         }
         Ok(())
     }
 
-    pub fn create_book(&mut self, title: &str) -> Result<PathBuf, String> {
+    /// Reads plaintext directly or decrypts `.md.enc` strictly in RAM.
+    pub fn read_note_with_keys(
+        &self,
+        path: &Path,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<String, String> {
+        if is_enc_note_file(path) {
+            let slug = self
+                .book_slug_for_path(path)
+                .ok_or("Encrypted note does not belong to a known book")?;
+            let key = book_keys.get(&slug).ok_or("Book is locked")?;
+            let blob = fs::read(path).map_err(|e| e.to_string())?;
+            let plain = decrypt_bytes_with_key(key, &blob)?;
+            String::from_utf8(plain.to_vec()).map_err(|_| "Invalid UTF-8 in note".to_string())
+        } else {
+            fs::read_to_string(path).map_err(|e| e.to_string())
+        }
+    }
+
+    /// Saves plaintext directly or re-encrypts `.md.enc` immediately using the in-memory book key.
+    pub fn save_note_with_keys(
+        &mut self,
+        path: &Path,
+        content: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if is_enc_note_file(path) {
+            let slug = self
+                .book_slug_for_path(path)
+                .ok_or("Encrypted note book not found")?;
+            let key = book_keys.get(&slug).ok_or("Book is locked")?;
+            let blob = encrypt_bytes_with_key(key, content.as_bytes())?;
+            fs::write(path, blob).map_err(|e| e.to_string())?;
+        } else {
+            fs::write(path, content).map_err(|e| e.to_string())?;
+        }
+        if let Some(n) = self.notes.iter_mut().find(|n| n.path == path) {
+            n.title = title_from_content_or_stem(content, &n.stem);
+            n.word_count = count_words(content);
+            n.links = extract_wikilinks(content);
+            n.done = is_note_done(content);
+        }
+        Ok(())
+    }
+
+    pub fn encrypt_book(
+        &mut self,
+        slug: &str,
+        passphrase: &str,
+    ) -> Result<Zeroizing<[u8; 32]>, String> {
+        if passphrase.len() < 4 {
+            return Err("Passphrase must be at least 4 characters".to_string());
+        }
+        let bdir = self.root.join("books").join(slug);
+        if !bdir.is_dir() {
+            return Err("Book folder not found".to_string());
+        }
+        let salt = generate_salt();
+        let key = derive_key(passphrase, &salt)?;
+
+        // Encrypt chapters (.md -> .md.enc)
+        let mut plain_notes = Vec::new();
+        if let Ok(rd) = fs::read_dir(&bdir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() && is_plain_md_file(&p) {
+                    plain_notes.push(p);
+                }
+            }
+        }
+        for p in plain_notes {
+            let data = fs::read(&p).map_err(|e| e.to_string())?;
+            let enc = encrypt_bytes_with_key(&key, &data)?;
+            let enc_path = p.with_extension("md.enc");
+            fs::write(&enc_path, enc).map_err(|e| e.to_string())?;
+            fs::remove_file(&p).map_err(|e| e.to_string())?;
+        }
+
+        // Encrypt book-local attachments if any
+        let att_dir = bdir.join("attachments");
+        if att_dir.is_dir() {
+            let mut plain_att = Vec::new();
+            if let Ok(rd) = fs::read_dir(&att_dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if p.is_file() && !name.ends_with(".enc") {
+                        plain_att.push(p);
+                    }
+                }
+            }
+            for p in plain_att {
+                let data = fs::read(&p).map_err(|e| e.to_string())?;
+                let enc = encrypt_bytes_with_key(&key, &data)?;
+                let enc_name = format!("{}.enc", p.file_name().unwrap().to_string_lossy());
+                fs::write(att_dir.join(enc_name), enc).map_err(|e| e.to_string())?;
+                fs::remove_file(&p).map_err(|e| e.to_string())?;
+            }
+        }
+
+        let mut meta = self.read_book_meta(slug);
+        meta.encrypted = true;
+        meta.enc_salt_b64 = Some(b64_encode(&salt));
+        self.write_book_meta(slug, &meta)?;
+        Ok(key)
+    }
+
+    pub fn remove_book_encryption(&mut self, slug: &str, key: &[u8; 32]) -> Result<(), String> {
+        let bdir = self.root.join("books").join(slug);
+        if !bdir.is_dir() {
+            return Err("Book folder not found".to_string());
+        }
+        // Verify and decrypt every chapter into memory before replacing files on disk.
+        let mut decrypted_notes: Vec<(PathBuf, Zeroizing<Vec<u8>>)> = Vec::new();
+        if let Ok(rd) = fs::read_dir(&bdir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() && is_enc_note_file(&p) {
+                    let blob = fs::read(&p).map_err(|e| e.to_string())?;
+                    let plain = decrypt_bytes_with_key(key, &blob)?;
+                    decrypted_notes.push((p, plain));
+                }
+            }
+        }
+        let att_dir = bdir.join("attachments");
+        let mut decrypted_att: Vec<(PathBuf, Zeroizing<Vec<u8>>)> = Vec::new();
+        if att_dir.is_dir() {
+            if let Ok(rd) = fs::read_dir(&att_dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if p.is_file() && name.ends_with(".enc") {
+                        let blob = fs::read(&p).map_err(|e| e.to_string())?;
+                        let plain = decrypt_bytes_with_key(key, &blob)?;
+                        decrypted_att.push((p, plain));
+                    }
+                }
+            }
+        }
+
+        for (enc_p, plain) in decrypted_notes {
+            let stem = note_stem_from_path(&enc_p);
+            let dst = bdir.join(format!("{stem}.md"));
+            fs::write(&dst, &*plain).map_err(|e| e.to_string())?;
+            fs::remove_file(&enc_p).map_err(|e| e.to_string())?;
+        }
+        for (enc_p, plain) in decrypted_att {
+            let name = enc_p.file_name().unwrap().to_string_lossy();
+            let orig = name.strip_suffix(".enc").unwrap_or(&name);
+            fs::write(att_dir.join(orig), &*plain).map_err(|e| e.to_string())?;
+            fs::remove_file(&enc_p).map_err(|e| e.to_string())?;
+        }
+
+        let mut meta = self.read_book_meta(slug);
+        meta.encrypted = false;
+        meta.enc_salt_b64 = None;
+        self.write_book_meta(slug, &meta)?;
+        Ok(())
+    }
+
+    /// Re-encrypts every encrypted book from old_pass to new_pass atomically in memory first.
+    pub fn rekey_all_encrypted_books(&mut self, old_pass: &str, new_pass: &str) -> Result<(), String> {
+        let enc_slugs: Vec<String> = self
+            .books
+            .iter()
+            .filter(|b| b.meta.encrypted)
+            .map(|b| b.slug.clone())
+            .collect();
+        if enc_slugs.is_empty() {
+            return Ok(());
+        }
+
+        // Phase 1: verify and decrypt every book into RAM so a wrong password touches zero files.
+        struct PendingBook {
+            slug: String,
+            new_salt: [u8; 16],
+            new_key: Zeroizing<[u8; 32]>,
+            files: Vec<(PathBuf, Zeroizing<Vec<u8>>)>,
+        }
+        let mut pending = Vec::new();
+        for slug in enc_slugs {
+            let old_key = self.derive_book_key(&slug, old_pass)?;
+            let bdir = self.root.join("books").join(&slug);
+            let mut files = Vec::new();
+            if let Ok(rd) = fs::read_dir(&bdir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_file() && is_enc_note_file(&p) {
+                        let blob = fs::read(&p).map_err(|e| e.to_string())?;
+                        let plain = decrypt_bytes_with_key(&old_key, &blob)?;
+                        files.push((p, plain));
+                    }
+                }
+            }
+            let att_dir = bdir.join("attachments");
+            if att_dir.is_dir() {
+                if let Ok(rd) = fs::read_dir(&att_dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                        if p.is_file() && name.ends_with(".enc") {
+                            let blob = fs::read(&p).map_err(|e| e.to_string())?;
+                            let plain = decrypt_bytes_with_key(&old_key, &blob)?;
+                            files.push((p, plain));
+                        }
+                    }
+                }
+            }
+            let new_salt = generate_salt();
+            let new_key = derive_key(new_pass, &new_salt)?;
+            pending.push(PendingBook {
+                slug,
+                new_salt,
+                new_key,
+                files,
+            });
+        }
+
+        // Phase 2: write newly encrypted bytes and update salts.
+        for item in pending {
+            for (path, plain) in item.files {
+                let blob = encrypt_bytes_with_key(&item.new_key, &plain)?;
+                fs::write(&path, blob).map_err(|e| e.to_string())?;
+            }
+            let mut meta = self.read_book_meta(&item.slug);
+            meta.enc_salt_b64 = Some(b64_encode(&item.new_salt));
+            self.write_book_meta(&item.slug, &meta)?;
+        }
+        Ok(())
+    }
+
+    pub fn create_book(&mut self, title: &str, templates_enabled: bool) -> Result<PathBuf, String> {
         let clean = title.trim();
         let name = if clean.is_empty() { "Untitled Book" } else { clean };
         let base_slug = slugify(name);
@@ -419,21 +942,28 @@ impl Vault {
             subtitle: "Draft".to_string(),
             cover: None,
             created: today_iso(),
+            ..Default::default()
         };
-        let json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-        fs::write(dir.join("meta.json"), json).map_err(|e| e.to_string())?;
+        self.write_book_meta(&slug, &meta)?;
+        let body = load_template(&self.root, NoteKind::BookChapter, templates_enabled);
         let first_ch = dir.join("01-chapter-1.md");
-        fs::write(&first_ch, format!("# Chapter 1\n\nStarted {}.\n", today_iso()))
-            .map_err(|e| e.to_string())?;
+        fs::write(&first_ch, body.trim_start_matches('\n')).map_err(|e| e.to_string())?;
         self.reload();
         Ok(first_ch)
     }
 
-    pub fn create_chapter(&mut self, book_slug: &str, title: &str) -> Result<PathBuf, String> {
+    pub fn create_chapter_with_keys(
+        &mut self,
+        book_slug: &str,
+        title: &str,
+        templates_enabled: bool,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<PathBuf, String> {
         let dir = self.root.join("books").join(book_slug);
         if !dir.is_dir() {
             return Err("Book folder not found".to_string());
         }
+        let meta = self.read_book_meta(book_slug);
         let next_num = self
             .notes
             .iter()
@@ -446,56 +976,274 @@ impl Vault {
             title.trim().to_string()
         };
         let base = format!("{next_num:02}-{}", slugify(&clean));
-        let mut target = dir.join(format!("{base}.md"));
-        let mut k = 2usize;
-        while target.exists() {
-            target = dir.join(format!("{base}-{k}.md"));
-            k += 1;
-        }
-        fs::write(&target, format!("# {clean}\n\n")).map_err(|e| e.to_string())?;
-        self.reload();
+        let body = load_template(&self.root, NoteKind::BookChapter, templates_enabled);
+        let content = body.trim_start_matches('\n');
+        let target = if meta.encrypted {
+            let key = book_keys
+                .get(book_slug)
+                .ok_or("Unlock this book first to add a chapter")?;
+            let p = safe_unique_filename(&dir, &base, "md.enc");
+            let blob = encrypt_bytes_with_key(key, content.as_bytes())?;
+            fs::write(&p, blob).map_err(|e| e.to_string())?;
+            p
+        } else {
+            let p = safe_unique_filename(&dir, &base, "md");
+            fs::write(&p, content).map_err(|e| e.to_string())?;
+            p
+        };
+        self.reload_with_keys(book_keys);
         Ok(target)
     }
 
-    pub fn create_today_journal(&mut self) -> Result<PathBuf, String> {
+    pub fn create_today_journal(&mut self, templates_enabled: bool) -> Result<PathBuf, String> {
         let dir = self.root.join("journal");
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let today = today_iso();
         let target = dir.join(format!("{today}.md"));
         if !target.exists() {
-            fs::write(&target, format!("# {today}\n\n")).map_err(|e| e.to_string())?;
+            let body = load_template(&self.root, NoteKind::Journal, templates_enabled);
+            fs::write(&target, body).map_err(|e| e.to_string())?;
             self.reload();
         }
         Ok(target)
     }
 
-    pub fn create_story(&mut self, title: &str) -> Result<PathBuf, String> {
-        let dir = self.root.join("stories");
+    pub fn create_typed_note(
+        &mut self,
+        kind: NoteKind,
+        title: &str,
+        templates_enabled: bool,
+    ) -> Result<PathBuf, String> {
+        let (folder, default_name) = match kind {
+            NoteKind::Story => ("stories", "Untitled Story"),
+            NoteKind::Script => ("scripts", "Untitled Script"),
+            NoteKind::Document | NoteKind::General => ("documents", "Untitled Document"),
+            NoteKind::Journal => ("journal", "Daily Note"),
+            NoteKind::BookChapter => ("stories", "Untitled Chapter"),
+        };
+        let dir = self.root.join(folder);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let clean = if title.trim().is_empty() {
-            "Untitled Story".to_string()
+            default_name.to_string()
         } else {
             title.trim().to_string()
         };
-        let base = slugify(&clean);
-        let mut target = dir.join(format!("{base}.md"));
-        let mut k = 2usize;
-        while target.exists() {
-            target = dir.join(format!("{base}-{k}.md"));
-            k += 1;
-        }
-        fs::write(&target, format!("# {clean}\n\n")).map_err(|e| e.to_string())?;
+        let target = safe_unique_filename(&dir, &slugify(&clean), "md");
+        let body = load_template(&self.root, kind, templates_enabled);
+        fs::write(&target, body).map_err(|e| e.to_string())?;
         self.reload();
         Ok(target)
     }
 
-    pub fn delete_note(&mut self, path: &Path) -> Result<(), String> {
-        if path.is_file() {
-            fs::remove_file(path).map_err(|e| e.to_string())?;
+    pub fn rename_book(&mut self, slug: &str, new_title: &str) -> Result<(), String> {
+        let clean = new_title.trim();
+        if clean.is_empty() {
+            return Err("Title cannot be empty".to_string());
         }
-        self.reload();
+        let mut meta = self.read_book_meta(slug);
+        meta.title = clean.to_string();
+        self.write_book_meta(slug, &meta)?;
         Ok(())
     }
+
+    pub fn rename_note(
+        &mut self,
+        path: &Path,
+        new_title: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<PathBuf, String> {
+        let clean = new_title.trim();
+        if clean.is_empty() {
+            return Err("Title cannot be empty".to_string());
+        }
+        let parent = path.parent().ok_or("Invalid note path")?;
+        let enc = is_enc_note_file(path);
+        let old_stem = note_stem_from_path(path);
+        let prefix = if old_stem.len() > 3
+            && old_stem.as_bytes()[0].is_ascii_digit()
+            && old_stem.as_bytes()[1].is_ascii_digit()
+            && old_stem.as_bytes()[2] == b'-'
+        {
+            &old_stem[..3]
+        } else {
+            ""
+        };
+        let base = format!("{prefix}{}", slugify(clean));
+        let ext = if enc { "md.enc" } else { "md" };
+        let dst = safe_unique_filename(parent, &base, ext);
+        // Keep any existing leading `# Heading` aligned with the new title instead of reverting on reload.
+        if let Ok(content) = self.read_note_with_keys(path, book_keys) {
+            if let Some(updated) = replace_leading_h1(&content, clean) {
+                let _ = self.save_note_with_keys(path, &updated, book_keys);
+            }
+        }
+        fs::rename(path, &dst).map_err(|e| e.to_string())?;
+        self.reload_with_keys(book_keys);
+        Ok(dst)
+    }
+
+    pub fn toggle_note_done(
+        &mut self,
+        path: &Path,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<bool, String> {
+        let text = self.read_note_with_keys(path, book_keys)?;
+        let updated = toggle_done_marker(&text);
+        let done_now = is_note_done(&updated);
+        self.save_note_with_keys(path, &updated, book_keys)?;
+        self.reload_with_keys(book_keys);
+        Ok(done_now)
+    }
+
+    pub fn add_manual_link(
+        &mut self,
+        from_path: &Path,
+        target_stem: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<(), String> {
+        let mut text = self.read_note_with_keys(from_path, book_keys)?;
+        let token = format!("[[{}]]", target_stem.trim());
+        if text.to_ascii_lowercase().contains(&token.to_ascii_lowercase()) {
+            return Ok(());
+        }
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("\nRelated: {token}\n"));
+        self.save_note_with_keys(from_path, &text, book_keys)?;
+        self.reload_with_keys(book_keys);
+        Ok(())
+    }
+
+    pub fn toggle_book_sync(&mut self, slug: &str) -> Result<bool, String> {
+        let mut meta = self.read_book_meta(slug);
+        meta.sync_enabled = !meta.sync_enabled;
+        let on = meta.sync_enabled;
+        self.write_book_meta(slug, &meta)?;
+        Ok(on)
+    }
+
+    pub fn chapter_neighbors(&self, path: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+        let Some(entry) = self.notes.iter().find(|n| n.path == path) else {
+            return (None, None);
+        };
+        if !self.books.iter().any(|b| b.slug == entry.book_slug) {
+            return (None, None);
+        }
+        let siblings: Vec<&NoteEntry> = self
+            .notes
+            .iter()
+            .filter(|n| n.book_slug == entry.book_slug)
+            .collect();
+        let Some(idx) = siblings.iter().position(|n| n.path == path) else {
+            return (None, None);
+        };
+        let prev = if idx > 0 { Some(siblings[idx - 1].path.clone()) } else { None };
+        let next = if idx + 1 < siblings.len() {
+            Some(siblings[idx + 1].path.clone())
+        } else {
+            None
+        };
+        (prev, next)
+    }
+
+    // ---- Recoverable Trash (vault/.trash/) ----
+
+    fn trash_root(&self) -> PathBuf {
+        self.root.join(".trash")
+    }
+
+    pub fn trash_note(&mut self, path: &Path) -> Result<(), String> {
+        let rel = path
+            .strip_prefix(&self.root)
+            .map_err(|_| "Note is outside the active vault".to_string())?;
+        let id = format!("note-{}-{}", slugify(&note_stem_from_path(path)), rand_id());
+        let item_dir = self.trash_root().join(&id);
+        fs::create_dir_all(&item_dir).map_err(|e| e.to_string())?;
+        let payload = item_dir.join("payload");
+        move_path_safe(path, &payload)?;
+        let display_name = self
+            .notes
+            .iter()
+            .find(|n| n.path == path)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| note_stem_from_path(path));
+        let manifest = TrashItem {
+            id,
+            original_rel: rel.to_string_lossy().replace('\\', "/"),
+            display_name,
+            is_book: false,
+            deleted_at: now_stamp(),
+        };
+        let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        fs::write(item_dir.join("manifest.json"), json).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn trash_book(&mut self, slug: &str) -> Result<(), String> {
+        let bdir = self.root.join("books").join(slug);
+        if !bdir.is_dir() {
+            return Err("Book folder not found".to_string());
+        }
+        let meta = self.read_book_meta(slug);
+        let id = format!("book-{}-{}", slugify(slug), rand_id());
+        let item_dir = self.trash_root().join(&id);
+        fs::create_dir_all(&item_dir).map_err(|e| e.to_string())?;
+        move_path_safe(&bdir, &item_dir.join("payload"))?;
+        let manifest = TrashItem {
+            id,
+            original_rel: format!("books/{slug}"),
+            display_name: meta.title,
+            is_book: true,
+            deleted_at: now_stamp(),
+        };
+        let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+        fs::write(item_dir.join("manifest.json"), json).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_trash(&self) -> Vec<TrashItem> {
+        let mut items = Vec::new();
+        let Ok(rd) = fs::read_dir(self.trash_root()) else {
+            return items;
+        };
+        for e in rd.flatten() {
+            let mp = e.path().join("manifest.json");
+            if let Ok(raw) = fs::read_to_string(mp) {
+                if let Ok(item) = serde_json::from_str::<TrashItem>(&raw) {
+                    items.push(item);
+                }
+            }
+        }
+        items.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
+        items
+    }
+
+    pub fn restore_trash(&mut self, id: &str) -> Result<(), String> {
+        if id.contains("..") || id.contains('/') || id.contains('\\') {
+            return Err("Invalid trash item ID".to_string());
+        }
+        let item_dir = self.trash_root().join(id);
+        let raw = fs::read_to_string(item_dir.join("manifest.json")).map_err(|e| e.to_string())?;
+        let item: TrashItem = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let dst = self.root.join(Path::new(&item.original_rel));
+        if dst.exists() {
+            return Err("An item already exists at that original location".to_string());
+        }
+        move_path_safe(&item_dir.join("payload"), &dst)?;
+        let _ = fs::remove_dir_all(&item_dir);
+        Ok(())
+    }
+
+    pub fn empty_trash(&mut self) -> Result<(), String> {
+        let tr = self.trash_root();
+        if tr.is_dir() {
+            fs::remove_dir_all(&tr).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    // ---- Covers & Attachments ----
 
     pub fn set_book_cover(&mut self, book_slug: &str, src_path: &Path) -> Result<(), String> {
         let dir = self.root.join("books").join(book_slug);
@@ -507,27 +1255,25 @@ impl Vault {
             .and_then(|e| e.to_str())
             .unwrap_or("png")
             .to_ascii_lowercase();
-        let file_name = format!("cover.{ext}");
+        let safe_ext = match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" => ext,
+            _ => "png".to_string(),
+        };
+        let file_name = format!("cover.{safe_ext}");
         let dst = dir.join(&file_name);
         fs::copy(src_path, &dst).map_err(|e| e.to_string())?;
-        let meta_path = dir.join("meta.json");
-        let mut meta: BookMeta = fs::read_to_string(&meta_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_else(|| BookMeta {
-                title: book_slug.replace('-', " "),
-                ..Default::default()
-            });
+        let mut meta = self.read_book_meta(book_slug);
         meta.cover = Some(file_name);
-        let json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-        fs::write(&meta_path, json).map_err(|e| e.to_string())?;
-        self.reload();
+        self.write_book_meta(book_slug, &meta)?;
         Ok(())
     }
 
-    pub fn attach_image(&self, src_path: &Path) -> Result<String, String> {
-        let dir = self.root.join("assets").join("attachments");
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    pub fn attach_image_for_note(
+        &self,
+        note_path: Option<&Path>,
+        src_path: &Path,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Result<String, String> {
         let stem = src_path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -542,6 +1288,34 @@ impl Vault {
             "png" | "jpg" | "jpeg" | "webp" | "bmp" => ext,
             _ => "png".to_string(),
         };
+
+        // Store encrypted books' attachments encrypted inside the book folder itself.
+        if let Some(np) = note_path {
+            if let Some(slug) = self.book_slug_for_path(np) {
+                if self.is_book_encrypted(&slug) {
+                    let key = book_keys
+                        .get(&slug)
+                        .ok_or("Unlock this book first to attach images")?;
+                    let dir = self.root.join("books").join(&slug).join("attachments");
+                    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let mut file_name = format!("{stem}.{safe_ext}");
+                    let mut target = dir.join(format!("{file_name}.enc"));
+                    let mut k = 2usize;
+                    while target.exists() {
+                        file_name = format!("{stem}-{k}.{safe_ext}");
+                        target = dir.join(format!("{file_name}.enc"));
+                        k += 1;
+                    }
+                    let raw = fs::read(src_path).map_err(|e| e.to_string())?;
+                    let enc = encrypt_bytes_with_key(key, &raw)?;
+                    fs::write(&target, enc).map_err(|e| e.to_string())?;
+                    return Ok(file_name);
+                }
+            }
+        }
+
+        let dir = self.root.join("assets").join("attachments");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut file_name = format!("{stem}.{safe_ext}");
         let mut target = dir.join(&file_name);
         let mut k = 2usize;
@@ -554,14 +1328,37 @@ impl Vault {
         Ok(file_name)
     }
 
-    pub fn attachment_path(&self, name: &str) -> Option<PathBuf> {
+    pub fn read_attachment_bytes(
+        &self,
+        note_path: Option<&Path>,
+        name: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) -> Option<Vec<u8>> {
         let clean = name.trim().replace('\\', "/");
         if clean.is_empty() || clean.contains("..") || clean.starts_with('/') {
             return None;
         }
         let base = clean.rsplit('/').next().unwrap_or(&clean);
+
+        if let Some(np) = note_path {
+            if let Some(slug) = self.book_slug_for_path(np) {
+                let enc_p = self
+                    .root
+                    .join("books")
+                    .join(&slug)
+                    .join("attachments")
+                    .join(format!("{base}.enc"));
+                if enc_p.is_file() {
+                    let key = book_keys.get(&slug)?;
+                    let blob = fs::read(enc_p).ok()?;
+                    let plain = decrypt_bytes_with_key(key, &blob).ok()?;
+                    return Some(plain.to_vec());
+                }
+            }
+        }
+
         let p = self.root.join("assets").join("attachments").join(base);
-        if p.is_file() { Some(p) } else { None }
+        fs::read(p).ok()
     }
 
     pub fn resolve_wikilink(&self, target: &str) -> Option<PathBuf> {
@@ -589,16 +1386,24 @@ impl Vault {
     }
 }
 
+fn rand_id() -> u32 {
+    let mut b = [0u8; 4];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut b);
+    u32::from_le_bytes(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn parses_wikilinks_and_word_count() {
-        let md = "# Title\nSee [[01-beginnings]] and [[Chapter Two|ch2]] plus [[01-beginnings]] and ![[shot-1.png]].";
+        let md = "# Title\nSee [[01-beginnings]] and [[Chapter Two|ch2]] plus [[01-beginnings]] and ![[shot-1.png]].\n<!-- noteva:done -->";
         assert_eq!(extract_wikilinks(md), vec!["01-beginnings", "Chapter Two"]);
         assert_eq!(extract_image_tags(md), vec![(1, "shot-1.png".to_string())]);
-        assert_eq!(count_words("one two   three"), 3);
+        assert_eq!(count_words("one two   three <!-- noteva:done -->"), 3);
+        assert!(is_note_done(md));
+        assert!(!is_note_done(&toggle_done_marker(md)));
 
         let multi = "line 0\n![[a.png]]\nline 2\nline 3\n![[b.png]]\nline 5";
         assert_eq!(active_image_tag_index(multi, 0.0), Some(0));
@@ -606,19 +1411,105 @@ mod tests {
     }
 
     #[test]
-    fn seeds_creates_and_resolves_links() {
+    fn seeds_creates_trashes_and_restores() {
         let dir = std::env::temp_dir().join(format!("noteva_vault_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut v = Vault::open(dir.clone());
         assert!(!v.books.is_empty());
         assert!(v.resolve_wikilink("01-beginnings").is_some());
 
-        let ch = v.create_chapter("my-life-story", "New Chapter").expect("chapter");
+        let ch = v
+            .create_chapter_with_keys("my-life-story", "New Chapter", false, &HashMap::new())
+            .expect("chapter");
         assert!(ch.is_file());
-        v.save_note(&ch, "# New Chapter\nBack to [[01-beginnings]].").expect("save");
+        v.save_note_with_keys(&ch, "Back to [[01-beginnings]].", &HashMap::new())
+            .expect("save");
         let ch1 = v.resolve_wikilink("01-beginnings").unwrap();
         let ch1_entry = v.notes.iter().find(|n| n.path == ch1).unwrap().clone();
         assert!(v.backlinks_for(&ch1_entry).contains(&ch));
+
+        v.trash_note(&ch).expect("trash");
+        v.reload();
+        assert!(!ch.exists());
+        let trash = v.list_trash();
+        assert_eq!(trash.len(), 1);
+        v.restore_trash(&trash[0].id).expect("restore");
+        v.reload();
+        assert!(ch.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn per_book_encryption_rekey_and_removal() {
+        let dir = std::env::temp_dir().join(format!("noteva_enc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut v = Vault::open(dir.clone());
+        let ch_path = v.resolve_wikilink("01-beginnings").unwrap();
+        v.save_note_with_keys(&ch_path, "Top secret chapter line.", &HashMap::new())
+            .unwrap();
+
+        let key1 = v.encrypt_book("my-life-story", "pass-one").expect("encrypt");
+        assert!(!ch_path.exists());
+        let enc_path = ch_path.with_extension("md.enc");
+        assert!(enc_path.exists());
+        let raw_on_disk = fs::read(&enc_path).unwrap();
+        assert!(!String::from_utf8_lossy(&raw_on_disk).contains("Top secret"));
+
+        let mut keys = HashMap::new();
+        keys.insert("my-life-story".to_string(), key1);
+        v.reload_with_keys(&keys);
+        assert_eq!(
+            v.read_note_with_keys(&enc_path, &keys).unwrap(),
+            "Top secret chapter line."
+        );
+        v.save_note_with_keys(&enc_path, "Updated secret text.", &keys)
+            .unwrap();
+
+        // Rekey with wrong old password must fail without damaging ciphertext.
+        assert!(v.rekey_all_encrypted_books("wrong-old", "pass-two").is_err());
+        v.rekey_all_encrypted_books("pass-one", "pass-two").expect("rekey");
+
+        let key2 = v.derive_book_key("my-life-story", "pass-two").expect("derive");
+        let mut keys2 = HashMap::new();
+        keys2.insert("my-life-story".to_string(), key2.clone());
+        v.reload_with_keys(&keys2);
+        assert_eq!(
+            v.read_note_with_keys(&enc_path, &keys2).unwrap(),
+            "Updated secret text."
+        );
+
+        v.remove_book_encryption("my-life-story", &key2).expect("remove enc");
+        v.reload();
+        assert!(ch_path.exists());
+        assert_eq!(fs::read_to_string(&ch_path).unwrap(), "Updated secret text.");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_note_updates_leading_h1_only_when_present() {
+        let dir = std::env::temp_dir().join(format!("noteva_rename_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut v = Vault::open(dir.clone());
+        let p = v.resolve_wikilink("01-beginnings").unwrap();
+        v.save_note_with_keys(&p, "# Old Heading\n\nBody text.", &HashMap::new())
+            .unwrap();
+        let renamed = v.rename_note(&p, "New Heading", &HashMap::new()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&renamed).unwrap(),
+            "# New Heading\n\nBody text."
+        );
+        let entry = v.notes.iter().find(|n| n.path == renamed).unwrap();
+        assert_eq!(entry.title, "New Heading");
+
+        v.save_note_with_keys(&renamed, "No heading body.", &HashMap::new())
+            .unwrap();
+        let renamed2 = v
+            .rename_note(&renamed, "Plain Title", &HashMap::new())
+            .unwrap();
+        assert_eq!(fs::read_to_string(&renamed2).unwrap(), "No heading body.");
+        let entry2 = v.notes.iter().find(|n| n.path == renamed2).unwrap();
+        assert_eq!(entry2.title, "Plain Title");
         let _ = fs::remove_dir_all(&dir);
     }
 }

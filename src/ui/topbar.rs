@@ -1,16 +1,23 @@
 use crate::core::config::BuddyStyle;
-use crate::ui::d2d::{D2d, TextAlign};
 use crate::ui::state::{AppState, HitAction, Rect, View};
 use crate::ui::theme::Rgba;
 
 pub const TOP_BAR_H: f32 = 32.0;
 
-pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
+pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
     let t = st.theme.clone();
     d2d.fill_rect(0.0, 0.0, win_w, TOP_BAR_H, t.top_bg);
     d2d.draw_line(0.0, TOP_BAR_H - 0.5, win_w, TOP_BAR_H - 0.5, t.divider, 1.0);
 
-    // 1. Original Noteva Home icon: minimal open book with gentle lift/spread & click ink-ripple
+    // On the lock screen, hide all app icons, buddies, beat bar, and tooltips; keep only — □ ×.
+    if st.locked {
+        st.spec_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
+        st.top_drag_max_x = (win_w - 110.0).max(120.0);
+        draw_window_controls(d2d, st, win_w);
+        return;
+    }
+
+    // 1. Minimal open-book Home icon
     let home_r = Rect::new(4.0, 3.0, 30.0, 26.0);
     let home_hov = st.is_hovered(home_r);
     let home_act = st.view == View::Home || home_hov;
@@ -38,15 +45,12 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     let ly_top = cy - 6.0;
     let ly_bot = cy + 6.0;
     let wing = 7.5 + spread * 0.6;
-    // Left open leaf
     d2d.draw_line(cx, ly_top + 1.5, cx - wing, ly_top - spread * 0.3, ink, 1.5);
     d2d.draw_line(cx - wing, ly_top - spread * 0.3, cx - wing, ly_bot - spread * 0.3, ink, 1.4);
     d2d.draw_line(cx - wing, ly_bot - spread * 0.3, cx, ly_bot + 1.2, ink, 1.4);
-    // Right open leaf
     d2d.draw_line(cx, ly_top + 1.5, cx + wing, ly_top - spread * 0.3, t.artist_text, 1.5);
     d2d.draw_line(cx + wing, ly_top - spread * 0.3, cx + wing, ly_bot - spread * 0.3, t.artist_text, 1.4);
     d2d.draw_line(cx + wing, ly_bot - spread * 0.3, cx, ly_bot + 1.2, t.artist_text, 1.4);
-    // Crisp spine + ink sweep lines
     d2d.draw_line(cx, ly_top + 1.2, cx, ly_bot + 1.2, spine, 1.6);
     if home_hov || anim.is_some() {
         let line_len = 3.8 + spread * 0.4;
@@ -74,7 +78,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     st.push_hit(set_r, HitAction::NavSettings);
     st.push_tip(set_r, "Settings");
 
-    // 3. Focus Mode icon (right next to Settings)
+    // 3. Focus Mode icon
     let foc_r = Rect::new(68.0, 3.0, 28.0, 26.0);
     let foc_act = st.focus_mode || st.is_hovered(foc_r);
     if foc_act {
@@ -97,12 +101,10 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     st.push_hit(foc_r, HitAction::ToggleFocus);
     st.push_tip(foc_r, "Focus Mode (F11)");
 
-    // Subtle divider between utility icons & section icons
     d2d.draw_line(101.0, 8.0, 101.0, 24.0, t.divider, 1.0);
 
     // 4. Icon-only navigation tabs: Write, Books, Journal, Board/Graph
     let mut x = 107.0;
-    // Write icon (pen nib / diagonal stylus)
     let w_r = Rect::new(x, 3.0, 28.0, 26.0);
     let w_act = st.view == View::Write || st.is_hovered(w_r);
     if w_act {
@@ -119,7 +121,6 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     st.push_tip(w_r, "Write");
     x += 31.0;
 
-    // Books icon (three standing book spines)
     let b_r = Rect::new(x, 3.0, 28.0, 26.0);
     let b_act = st.view == View::Books || st.is_hovered(b_r);
     if b_act {
@@ -136,7 +137,6 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     st.push_tip(b_r, "Books");
     x += 31.0;
 
-    // Journal icon (calendar / dated page)
     let j_r = Rect::new(x, 3.0, 28.0, 26.0);
     let j_act = st.view == View::Journal || st.is_hovered(j_r);
     if j_act {
@@ -155,7 +155,6 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     st.push_tip(j_r, "Journal");
     x += 31.0;
 
-    // Board & Connectors icon (optional)
     if st.cfg.show_board {
         let g_r = Rect::new(x, 3.0, 28.0, 26.0);
         let g_act = st.view == View::Board || st.is_hovered(g_r);
@@ -175,32 +174,90 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
         st.push_tip(g_r, "Board & Graph");
     }
 
-    // Synced Windows SMTC beat spectrum and companion animations beside — □ ×
+    // Right side: optional single unified companion buddy + SMTC beat visualizer
     st.spec_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     let mut right_edge = win_w - 110.0;
-    if st.cfg.smtc_enabled {
-        let bars = 26usize;
-        let pitch = 2.8_f32;
-        let bw = 1.3_f32;
-        let tw = bars as f32 * pitch + 8.0;
-        let sx = win_w - 110.0 - tw;
-        right_edge = sx;
-        let sr = Rect::new(sx, 3.0, tw, 26.0);
-        st.spec_rect = sr;
-        if st.is_hovered(sr) {
-            d2d.fill_rounded(sr.x, sr.y, sr.w, sr.h, 2.0, t.control_hover);
-        }
-        let base_y = 23.0;
-        let max_h = 14.5;
-        let playing = st.media.playing;
+    let playing = st.media.playing;
+    let writing = st.is_writing_active();
 
-        // Animated minimal headphone listener companion right beside the beat visualizer
-        if st.cfg.buddy_enabled {
-            let bud_r = Rect::new(sx - 28.0, 3.0, 24.0, 26.0);
-            right_edge = bud_r.x;
-            if st.is_hovered(bud_r) {
-                d2d.fill_rounded(bud_r.x, bud_r.y, bud_r.w, bud_r.h, 2.0, t.control_hover);
+    if st.cfg.smtc_enabled && playing {
+        // Match FOLIO's sleek 36-bar top-bar spectrum (display-only, hidden when idle/paused).
+        let bars = st.spec_bars.len();
+        let pitch = 2.8_f32;
+        let bw = 1.25_f32;
+        let total_w = bars as f32 * pitch;
+        let sx = win_w - 114.0 - total_w;
+        right_edge = sx;
+        let sr = Rect::new(sx, 3.0, total_w, 26.0);
+        st.spec_rect = sr;
+        let base_y = 24.0;
+        let max_h = 16.5;
+        d2d.draw_line(
+            sx,
+            base_y + 0.5,
+            sx + total_w - (pitch - bw),
+            base_y + 0.5,
+            t.vis_bar.with_alpha(0.16),
+            1.0,
+        );
+        let denom = (bars.saturating_sub(1)).max(1) as f32;
+        for (i, v) in st.spec_bars.iter().enumerate() {
+            let norm = i as f32 / denom;
+            let taper = 0.80 + 0.20 * (norm * std::f32::consts::PI).sin();
+            let bh = (v.clamp(0.0, 1.0) * taper * max_h).max(1.0);
+            d2d.fill_rect(sx + i as f32 * pitch, base_y - bh, bw, bh, t.vis_bar);
+        }
+        if st.media.active {
+            let label = if st.media.artist.is_empty() {
+                st.media.title.clone()
+            } else {
+                format!("{} — {}", st.media.title, st.media.artist)
+            };
+            st.push_tip(sr, &label);
+        }
+    }
+
+    // Single merged companion slot: passive status animation (only the visualizer toggles Play/Pause).
+    let show_companion = st.cfg.buddy_enabled || st.cfg.writing_buddy_enabled;
+    if show_companion {
+        let show_write_mode = writing && st.cfg.writing_buddy_enabled;
+        let bud_w = if show_write_mode { 28.0 } else { 24.0 };
+        let bud_r = Rect::new(right_edge - bud_w - 6.0, 3.0, bud_w, 26.0);
+        right_edge = bud_r.x;
+
+        if show_write_mode {
+            let ph = st.write_phase;
+            let dx = 0.4 + (ph * 1.4).sin() * 0.4;
+            let dy = (ph * 2.2).sin().abs() * 0.85;
+            let hcx = bud_r.x + 8.0 + dx * 0.55;
+            let hcy = bud_r.y + 11.4 + dy;
+            let page_y = bud_r.y + 21.8;
+
+            d2d.stroke_circle(hcx, hcy, 4.1, t.text_bright, 1.3);
+            d2d.fill_circle(hcx - 0.8, hcy + 0.1, 0.8, t.text_bright);
+            d2d.fill_circle(hcx + 1.8, hcy + 0.1, 0.8, t.text_bright);
+            // Add tiny headphones on the writer when music is also playing.
+            if playing && st.cfg.buddy_enabled {
+                d2d.stroke_arc(hcx, hcy - 0.4, 5.2, 195.0, 150.0, t.title_text, 1.2);
+                d2d.fill_rounded(hcx - 6.0, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
+                d2d.fill_rounded(hcx + 4.0, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
             }
+            let sweep = (ph * 0.95).sin().abs();
+            let tip_x = bud_r.x + 14.0 + sweep * 5.8;
+            let tip_y = page_y - 0.8 - (ph * 5.2).cos().abs() * 1.3;
+            d2d.draw_line(bud_r.x + 3.0, page_y, bud_r.x + 24.5, page_y, t.text_dim.with_alpha(0.38), 1.0);
+            d2d.draw_line(bud_r.x + 3.0, page_y, tip_x, page_y, t.title_text, 1.35);
+            d2d.draw_line(tip_x, tip_y, tip_x + 4.2, tip_y - 6.6, t.title_text, 1.5);
+            d2d.fill_circle(tip_x, tip_y, 0.95, t.text_bright);
+            st.push_tip(
+                bud_r,
+                if playing {
+                    "Writing + Listening"
+                } else {
+                    "Writing..."
+                },
+            );
+        } else {
             let ph = st.spec_phase;
             let (dx, dy, pulse_a) = if playing {
                 match st.cfg.buddy_style {
@@ -216,117 +273,35 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
             let head_col = if playing { t.text_bright } else { t.text_muted };
             let phone_col = if playing { t.title_text } else { t.text_dim };
 
-            // Optional pulse halo for Bounce style
             if playing && pulse_a > 0.15 {
                 d2d.stroke_circle(hcx, hcy, 7.6 + pulse_a * 2.8, t.title_text.with_alpha(pulse_a * 0.35), 1.0);
             }
-            // Minimal rounded head silhouette
             d2d.stroke_circle(hcx, hcy + 0.8, 5.0, head_col, 1.35);
-            // Tiny closed/relaxed eyes (groove slightly with dx)
             let ex = dx * 0.3;
             d2d.fill_circle(hcx - 1.8 + ex, hcy + 0.7, 0.9, head_col);
             d2d.fill_circle(hcx + 1.8 + ex, hcy + 0.7, 0.9, head_col);
-            // Subtle curved headband + left/right earcups
             d2d.stroke_arc(hcx, hcy + 0.4, 6.4, 195.0, 150.0, phone_col, 1.65);
             d2d.fill_rounded(hcx - 7.8, hcy - 1.7, 2.8, 5.2, 1.2, phone_col);
             d2d.fill_rounded(hcx + 5.0, hcy - 1.7, 2.8, 5.2, 1.2, phone_col);
-            // Floating music spark on Sway mode while playing
             if playing && st.cfg.buddy_style == BuddyStyle::Sway {
                 let lift = (ph * 1.4).sin().abs() * 3.0;
                 d2d.fill_circle(hcx + 7.2, hcy - 6.8 - lift, 1.2, t.artist_text.with_alpha(0.85));
             }
-            st.push_hit(bud_r, HitAction::ToggleSmtcPlay);
-            let style_lbl = match st.cfg.buddy_style {
-                BuddyStyle::Nod => "Nod",
-                BuddyStyle::Sway => "Sway",
-                BuddyStyle::Bounce => "Bounce",
-            };
-            st.push_tip(bud_r, &format!("Music Buddy ({style_lbl})"));
-        }
-
-        d2d.draw_line(sx + 4.0, base_y + 0.5, sx + tw - 4.0, base_y + 0.5, t.vis_bar.with_alpha(0.18), 1.0);
-        for i in 0..bars {
-            let norm = i as f32 / (bars - 1) as f32;
-            let taper = 0.72 + 0.28 * (norm * std::f32::consts::PI).sin();
-            let bh = if playing {
-                let w = ((st.spec_phase * 1.2 + i as f32 * 0.44).sin().abs() * 0.65)
-                    + ((st.spec_phase * 0.75 - i as f32 * 0.29).cos().abs() * 0.35);
-                (w * taper * max_h).max(1.5)
+            let tip = if playing {
+                "Companion · Listening"
             } else {
-                1.5
+                "Companion · Idle"
             };
-            let col = if playing { t.vis_bar } else { t.vis_bar.with_alpha(0.32) };
-            d2d.fill_rect(sx + 4.0 + i as f32 * pitch, base_y - bh, bw, bh, col);
-        }
-        st.push_hit(sr, HitAction::ToggleSmtcPlay);
-        if st.media.active {
-            let label = if st.media.artist.is_empty() {
-                format!("{} · {}", st.media.title, if playing { "Playing" } else { "Paused" })
-            } else {
-                format!("{} — {} · {}", st.media.title, st.media.artist, if playing { "Click to Pause" } else { "Click to Play" })
-            };
-            st.push_tip(sr, &label);
-        } else {
-            st.push_tip(sr, "Music Sync (no active player)");
+            st.push_tip(bud_r, tip);
         }
     }
 
-    // Live writing companion right beside the headphone buddy
-    if st.cfg.writing_buddy_enabled {
-        let wbud_r = Rect::new(right_edge - 32.0, 3.0, 28.0, 26.0);
-        right_edge = wbud_r.x;
-        if st.is_hovered(wbud_r) {
-            d2d.fill_rounded(wbud_r.x, wbud_r.y, wbud_r.w, wbud_r.h, 2.0, t.control_hover);
-        }
-        let writing = st.is_writing_active();
-        let ph = st.write_phase;
-        let (dx, dy) = if writing {
-            (0.5 + (ph * 1.4).sin() * 0.4, (ph * 2.2).sin().abs() * 0.85)
-        } else {
-            (0.0, 0.0)
-        };
-        let hcx = wbud_r.x + 7.2 + dx * 0.55;
-        let hcy = wbud_r.y + 11.4 + dy;
-        let head_col = if writing { t.text_bright } else { t.text_muted };
-        let pen_col = if writing { t.title_text } else { t.text_dim };
-        let page_y = wbud_r.y + 21.8;
-
-        // Head silhouette + eyes shifted slightly toward the page while typing
-        d2d.stroke_circle(hcx, hcy, 4.1, head_col, 1.3);
-        let gaze = if writing { 0.55 } else { 0.0 };
-        d2d.fill_circle(hcx - 1.3 + gaze, hcy + 0.1, 0.8, head_col);
-        d2d.fill_circle(hcx + 1.3 + gaze, hcy + 0.1, 0.8, head_col);
-
-        // Baseline page stroke + live animated ink line behind the pen tip
-        d2d.draw_line(wbud_r.x + 3.0, page_y, wbud_r.x + 24.5, page_y, t.text_dim.with_alpha(0.38), 1.0);
-        if writing {
-            let sweep = (ph * 0.95).sin().abs();
-            let tip_x = wbud_r.x + 13.6 + sweep * 5.8;
-            let tip_y = page_y - 0.8 - (ph * 5.2).cos().abs() * 1.3;
-            d2d.draw_line(wbud_r.x + 3.0, page_y, tip_x, page_y, t.title_text, 1.35);
-            d2d.draw_line(tip_x, tip_y, tip_x + 4.4, tip_y - 6.8, pen_col, 1.55);
-            d2d.fill_circle(tip_x, tip_y, 0.95, t.text_bright);
-            let spark_lift = (ph * 2.4).sin().abs() * 2.0;
-            d2d.fill_circle(tip_x + 2.2, tip_y - 9.0 - spark_lift, 0.9, t.artist_text.with_alpha(0.8));
-        } else {
-            let tip_x = wbud_r.x + 17.6;
-            let tip_y = page_y - 1.0;
-            d2d.draw_line(tip_x, tip_y, tip_x + 4.4, tip_y - 6.6, pen_col, 1.45);
-            d2d.fill_circle(tip_x, tip_y, 0.85, pen_col);
-        }
-        st.push_hit(wbud_r, HitAction::NavWrite);
-        st.push_tip(
-            wbud_r,
-            if writing {
-                "Writing Buddy · Writing..."
-            } else {
-                "Writing Buddy · Idle (click to write)"
-            },
-        );
-    }
     st.top_drag_max_x = (right_edge - 6.0).max(240.0);
+    draw_window_controls(d2d, st, win_w);
+}
 
-    // Window controls (—, □, ×)
+fn draw_window_controls(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
+    let t = st.theme.clone();
     let min_r = Rect::new(win_w - 102.0, 0.0, 34.0, TOP_BAR_H);
     let max_r = Rect::new(win_w - 68.0, 0.0, 34.0, TOP_BAR_H);
     let cls_r = Rect::new(win_w - 34.0, 0.0, 34.0, TOP_BAR_H);
@@ -341,13 +316,14 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, win_w: f32) {
     }
     d2d.draw_line(min_r.x + 12.0, 16.0, min_r.x + 22.0, 16.0, t.text_muted, 1.2);
     d2d.stroke_rect(max_r.x + 12.0, 11.0, 10.0, 10.0, t.text_muted, 1.2);
-    let ccol = if st.is_hovered(cls_r) { Rgba::rgb(255, 255, 255) } else { t.text_muted };
+    let ccol = if st.is_hovered(cls_r) {
+        Rgba::rgb(255, 255, 255)
+    } else {
+        t.text_muted
+    };
     d2d.draw_line(cls_r.x + 12.0, 11.0, cls_r.x + 22.0, 21.0, ccol, 1.3);
     d2d.draw_line(cls_r.x + 22.0, 11.0, cls_r.x + 12.0, 21.0, ccol, 1.3);
     st.push_hit(min_r, HitAction::WinMinimize);
     st.push_hit(max_r, HitAction::WinMaximize);
     st.push_hit(cls_r, HitAction::WinClose);
-
-    // Draw hover tooltip pill right after top bar buttons? Rendered last in main.rs so it floats above content.
-    let _ = TextAlign::Left;
 }

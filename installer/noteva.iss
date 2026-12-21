@@ -1,5 +1,5 @@
 #define MyAppName "Noteva"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "noteva.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\out
-OutputBaseFilename=Noteva-1.0.0-Setup
+OutputBaseFilename=Noteva-1.0.1-Setup
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\assets\icon.ico
 Compression=lzma2/max

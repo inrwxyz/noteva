@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1584272683422716051";
 
@@ -40,12 +40,13 @@ enum RpcCommand {
 
 pub struct DiscordRpc {
     tx: Sender<RpcCommand>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl DiscordRpc {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<RpcCommand>();
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             let mut worker = RpcWorker::new();
             while let Ok(cmd) = rx.recv() {
                 match cmd {
@@ -53,14 +54,16 @@ impl DiscordRpc {
                     RpcCommand::Clear => worker.clear(),
                     RpcCommand::Shutdown => {
                         worker.clear();
-                        worker.disconnect();
                         break;
                     }
                 }
             }
-            worker.disconnect();
+            worker.clear();
         });
-        Self { tx }
+        Self {
+            tx,
+            worker: Some(handle),
+        }
     }
 
     pub fn update(&self, payload: RpcPayload) {
@@ -70,11 +73,18 @@ impl DiscordRpc {
     pub fn clear(&self) {
         let _ = self.tx.send(RpcCommand::Clear);
     }
+
+    pub fn shutdown(&mut self) {
+        if let Some(handle) = self.worker.take() {
+            let _ = self.tx.send(RpcCommand::Shutdown);
+            let _ = handle.join();
+        }
+    }
 }
 
 impl Drop for DiscordRpc {
     fn drop(&mut self) {
-        let _ = self.tx.send(RpcCommand::Shutdown);
+        self.shutdown();
     }
 }
 
@@ -151,6 +161,15 @@ pub fn format_activity_texts(p: &RpcPayload) -> (String, String) {
             (details, state)
         }
     }
+}
+
+pub fn build_clear_json(pid: u32, nonce: u64) -> String {
+    json!({
+        "cmd": "SET_ACTIVITY",
+        "args": { "pid": pid },
+        "nonce": nonce.to_string()
+    })
+    .to_string()
 }
 
 pub fn build_activity_json(p: &RpcPayload, pid: u32, nonce: u64) -> String {
@@ -250,16 +269,14 @@ impl RpcWorker {
 
     fn clear(&mut self) {
         if let Some(ref mut file) = self.pipe {
-            let body = json!({
-                "cmd": "SET_ACTIVITY",
-                "args": { "pid": std::process::id() },
-                "nonce": self.nonce.to_string()
-            })
-            .to_string();
+            let body = build_clear_json(std::process::id(), self.nonce);
             self.nonce += 1;
             let _ = write_frame(file, 1, &body);
-            let _ = read_frame_nonfatal(file);
+            // Brief drain pause avoids blocking indefinitely if Discord hangs while letting IPC consume clear.
+            thread::sleep(Duration::from_millis(45));
+            let _ = write_frame(file, 2, "{}");
         }
+        self.disconnect();
     }
 
     fn disconnect(&mut self) {
@@ -351,5 +368,19 @@ mod tests {
         assert_eq!(v["args"]["activity"]["state"], "Writing.");
         assert_eq!(v["args"]["activity"]["assets"]["large_image"], "noteva");
         assert_eq!(DEFAULT_DISCORD_CLIENT_ID, "1584272683422716051");
+    }
+
+    #[test]
+    fn builds_clear_payload_and_joins_shutdown() {
+        let j = build_clear_json(99, 12);
+        let v: serde_json::Value = serde_json::from_str(&j).expect("clear json");
+        assert_eq!(v["cmd"], "SET_ACTIVITY");
+        assert_eq!(v["args"]["pid"], 99);
+        assert!(v["args"].get("activity").is_none());
+
+        let mut rpc = DiscordRpc::new();
+        rpc.clear();
+        rpc.shutdown();
+        assert!(rpc.worker.is_none());
     }
 }

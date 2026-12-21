@@ -22,8 +22,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
     DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -33,6 +34,18 @@ use windows::Win32::Graphics::Imaging::{
     WICDecodeMetadataCacheOnLoad,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+
+fn wide_starts_rtl(wide: &[u16]) -> bool {
+    for &u in wide {
+        if u > 0x007F {
+            return matches!(u, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF);
+        }
+        if (u as u8).is_ascii_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextAlign {
@@ -560,12 +573,78 @@ impl D2d {
         bold: bool,
         italic: bool,
     ) -> Option<IDWriteTextLayout> {
+        let rtl = wide_starts_rtl(wide);
+        self.create_layout_dir(wide, max_w, max_h, size, bold, italic, rtl)
+    }
+
+    pub fn create_layout_dir(
+        &mut self,
+        wide: &[u16],
+        max_w: f32,
+        max_h: f32,
+        size: f32,
+        bold: bool,
+        italic: bool,
+        rtl: bool,
+    ) -> Option<IDWriteTextLayout> {
         let fam = self.font_family;
         let fmt = self.format_with_family(fam, size, bold, italic, true, TextAlign::Left, false)?;
         unsafe {
-            self.dwrite
+            let layout = self
+                .dwrite
                 .CreateTextLayout(wide, &fmt, max_w.max(10.0), max_h.max(10.0))
-                .ok()
+                .ok()?;
+            if rtl {
+                let _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+            Some(layout)
+        }
+    }
+
+    pub fn draw_squiggly_underline(&self, x: f32, y: f32, w: f32, col: Rgba) {
+        if w < 2.0 {
+            return;
+        }
+        let step = 3.0_f32;
+        let amp = 1.4_f32;
+        let mut px = x;
+        let mut up = true;
+        while px < x + w {
+            let nx = (px + step).min(x + w);
+            let y0 = if up { y } else { y + amp };
+            let y1 = if up { y + amp } else { y };
+            self.draw_line(px, y0, nx, y1, col, 1.0);
+            px = nx;
+            up = !up;
+        }
+    }
+
+    pub fn draw_lock_icon(&self, cx: f32, cy: f32, locked: bool, col: Rgba) {
+        // Minimal padlock body + closed/open shackle
+        self.fill_rounded(cx - 4.0, cy - 1.0, 8.0, 6.0, 1.0, col);
+        if locked {
+            self.stroke_arc(cx, cy - 1.5, 2.7, 180.0, 180.0, col, 1.25);
+        } else {
+            self.stroke_arc(cx + 1.5, cy - 2.2, 2.7, 180.0, 160.0, col, 1.25);
+        }
+    }
+
+    pub fn draw_dots_icon(&self, cx: f32, cy: f32, col: Rgba) {
+        self.fill_circle(cx, cy - 4.0, 1.15, col);
+        self.fill_circle(cx, cy, 1.15, col);
+        self.fill_circle(cx, cy + 4.0, 1.15, col);
+    }
+
+    pub fn draw_eye_icon(&self, cx: f32, cy: f32, visible: bool, col: Rgba) {
+        // Minimal symmetric eye contour drawn from two opposing arcs.
+        self.stroke_arc(cx, cy + 4.2, 8.2, 222.0, 96.0, col, 1.25);
+        self.stroke_arc(cx, cy - 4.2, 8.2, 42.0, 96.0, col, 1.25);
+        if visible {
+            self.fill_circle(cx, cy, 2.0, col);
+        } else {
+            self.stroke_circle(cx, cy, 1.8, col.with_alpha(0.6), 1.0);
+            self.draw_line(cx - 5.5, cy + 4.5, cx + 5.5, cy - 4.5, col, 1.3);
         }
     }
 

@@ -4,21 +4,32 @@ use crate::ui::state::{AppState, HitAction, Rect};
 
 pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let t = st.theme.clone();
-    d2d.fill_rect(area.x, area.y, area.w, area.h, if ambient { t.main_bg.with_alpha(0.76) } else { t.main_bg });
+    d2d.fill_rect(
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        if ambient { t.main_bg.with_alpha(0.76) } else { t.main_bg },
+    );
 
     let pad = 28.0;
     let cw = (area.w - pad * 2.0).max(200.0);
     let mut y = area.y + 22.0;
 
-    d2d.draw_text("Journal & Stories", area.x + pad, y, cw - 220.0, 28.0, 19.0, t.title_text, true, TextAlign::Left, true);
-    let b1 = Rect::new(area.x + area.w - pad - 208.0, y, 100.0, 28.0);
-    let b2 = Rect::new(area.x + area.w - pad - 100.0, y, 100.0, 28.0);
-    d2d.fill_rounded(b1.x, b1.y, b1.w, b1.h, 2.0, if st.is_hovered(b1) { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("+ Today", b1.x, b1.y, b1.w, b1.h, 11.5, t.text_bright, false, TextAlign::Center, true);
-    d2d.fill_rounded(b2.x, b2.y, b2.w, b2.h, 2.0, if st.is_hovered(b2) { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("+ Story", b2.x, b2.y, b2.w, b2.h, 11.5, t.text_bright, false, TextAlign::Center, true);
-    st.push_hit(b1, HitAction::NewTodayJournal);
-    st.push_hit(b2, HitAction::PromptNewStory);
+    d2d.draw_text("Journal & Library", area.x + pad, y, cw - 330.0, 28.0, 19.0, t.title_text, true, TextAlign::Left, true);
+    let mut rx = area.x + area.w - pad;
+    for (lbl, bw, act) in [
+        ("+ Doc", 68.0, HitAction::PromptNewDocument),
+        ("+ Script", 76.0, HitAction::PromptNewScript),
+        ("+ Story", 74.0, HitAction::PromptNewStory),
+        ("+ Today", 78.0, HitAction::NewTodayJournal),
+    ] {
+        let br = Rect::new(rx - bw, y, bw, 28.0);
+        d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if st.is_hovered(br) { t.control_active } else { t.control_bg });
+        d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 11.0, t.text_bright, false, TextAlign::Center, true);
+        st.push_hit(br, act);
+        rx -= bw + 8.0;
+    }
     y += 42.0;
 
     let mut entries: Vec<_> = st.vault.notes.clone();
@@ -39,33 +50,37 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 NoteKind::BookChapter => "Book",
                 NoteKind::Journal => "Journal",
                 NoteKind::Story => "Story",
+                NoteKind::Script => "Script",
+                NoteKind::Document => "Doc",
                 NoteKind::General => "Note",
             };
             d2d.draw_ui_text(&format!("{}", idx + 1), rr.x + 8.0, rr.y, 24.0, rr.h, 11.0, t.text_dim, false, TextAlign::Left, true);
-            d2d.draw_text(&n.title, rr.x + 34.0, rr.y + 4.0, rr.w - 190.0, 17.0, 13.0, t.title_text, active, TextAlign::Left, true);
-            d2d.draw_ui_text(
-                &format!("{} · {} · {} words", kind_lbl, n.book_title, n.word_count),
-                rr.x + 34.0,
-                rr.y + 21.0,
-                rr.w - 190.0,
-                14.0,
-                10.5,
-                t.artist_text,
-                false,
-                TextAlign::Left,
-                true,
-            );
-            d2d.draw_ui_text(&n.date, rr.x + rr.w - 134.0, rr.y, 82.0, rr.h, 11.0, t.playing_time, false, TextAlign::Right, true);
-
-            let del_r = Rect::new(rr.x + rr.w - 40.0, rr.y + 9.0, 30.0, 20.0);
-            if st.is_hovered(rr) {
-                if st.is_hovered(del_r) {
-                    d2d.fill_rounded(del_r.x, del_r.y, del_r.w, del_r.h, 2.0, t.control_hover);
-                }
-                d2d.draw_ui_text("Del", del_r.x, del_r.y, del_r.w, del_r.h, 10.0, t.text_dim, false, TextAlign::Center, true);
-                st.push_hit(del_r, HitAction::DeleteNote(n.path.clone()));
+            let mut tx = rr.x + 34.0;
+            if n.encrypted {
+                let locked = !st.is_book_unlocked(&n.book_slug);
+                d2d.draw_lock_icon(tx + 4.0, rr.y + 12.0, locked, if locked { t.title_text } else { t.artist_text });
+                tx += 14.0;
             }
-            st.push_hit(Rect::new(rr.x, rr.y, rr.w - 46.0, rr.h), HitAction::OpenNote(n.path.clone()));
+            d2d.draw_text(&n.title, tx, rr.y + 4.0, rr.w - 198.0, 17.0, 13.0, t.title_text, active, TextAlign::Left, true);
+            let sub = if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
+                format!("{kind_lbl} · {} · Encrypted", n.book_title)
+            } else if n.done {
+                format!("{kind_lbl} · {} · {} words · Done", n.book_title, n.word_count)
+            } else {
+                format!("{kind_lbl} · {} · {} words", n.book_title, n.word_count)
+            };
+            d2d.draw_ui_text(&sub, tx, rr.y + 21.0, rr.w - 198.0, 14.0, 10.5, t.artist_text, false, TextAlign::Left, true);
+            d2d.draw_ui_text(&n.date, rr.x + rr.w - 122.0, rr.y, 82.0, rr.h, 11.0, t.playing_time, false, TextAlign::Right, true);
+
+            let dot_r = Rect::new(rr.x + rr.w - 30.0, rr.y + 9.0, 20.0, 20.0);
+            if st.is_hovered(rr) || st.is_hovered(dot_r) {
+                if st.is_hovered(dot_r) {
+                    d2d.fill_rounded(dot_r.x, dot_r.y, dot_r.w, dot_r.h, 2.0, t.control_active);
+                }
+                d2d.draw_dots_icon(dot_r.x + 10.0, dot_r.y + 10.0, if st.is_hovered(dot_r) { t.text_bright } else { t.text_muted });
+            }
+            st.push_hit(dot_r, HitAction::OpenNoteMenu(n.path.clone(), dot_r.x + dot_r.w, dot_r.y + dot_r.h));
+            st.push_hit(Rect::new(rr.x, rr.y, rr.w - 34.0, rr.h), HitAction::OpenNote(n.path.clone()));
         }
         ry += 40.0;
     }
