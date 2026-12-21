@@ -1,0 +1,93 @@
+name: 'Release Noteva'
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify Rust Tests & Clippy
+        run: |
+          cargo test
+          cargo clippy --all-targets
+
+      - name: Build Release Binary & Inno Setup Installer
+        shell: pwsh
+        run: |
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $ver = '${{ github.ref_name }}'.TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            $cargo = Get-Content Cargo.toml -Raw
+            if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.0.1' }
+          }
+
+          if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+          if (Test-Path out) { Remove-Item -Recurse -Force out }
+          New-Item -ItemType Directory -Force -Path dist\assets, out | Out-Null
+          Copy-Item target\release\noteva.exe dist\noteva.exe -Force
+          Copy-Item assets\* dist\assets\ -Recurse -Force
+
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc -and (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found."
+          }
+
+          & $iscc "/DMyAppVersion=$ver" "installer\noteva.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item "out\Noteva-$ver-Setup.exe" | Select-Object FullName, Length
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $ver = $tag.TrimStart('v')
+          $setup = "out\Noteva-$ver-Setup.exe"
+          $notes = @'
+          ## Noteva __TAG__
+
+          ### Downloads
+          - **Windows Installer:** `Noteva-__VER__-Setup.exe` (native Rust, Win32, Direct2D, and DirectWrite)
+
+          ### Highlights
+          - Offline Markdown vault (`Documents\Noteva`) for books, chapters, daily journals, stories, scripts, and notes with recoverable `.trash/`.
+          - Write/Read modes with inline chapter renaming, outline, spellcheck, IME, RTL text, templates, and drag-and-drop image attachments (`![[filename]]`).
+          - Whiteboard canvas (Pen, partial Eraser, Line, Box, Undo/Redo) and clickable `[[wikilink]]` Connectors Graph.
+          - 14 themes, 4 background styles, 8 fonts, Focus Mode (`F11`), App Lock, optional per-book `AES-256-GCM` encryption, `.noteva` backups, Google Drive backup folder support, and optional GitHub CLI sync.
+          - Optional Windows SMTC music playback bar and local Discord Rich Presence.
+          '@
+          $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
+          $existing = gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            gh release upload $tag $setup --clobber
+          } else {
+            gh release create $tag $setup --title "Noteva $tag" --notes $notes
+          }

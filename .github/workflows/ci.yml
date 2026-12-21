@@ -1,0 +1,27 @@
+name: 'CI'
+
+on:
+  push:
+    branches: ['main', 'master']
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rust Unit Tests
+        run: cargo test
+
+      - name: Rust Clippy
+        run: cargo clippy --all-targets
