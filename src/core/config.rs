@@ -113,6 +113,7 @@ pub struct AppConfig {
     pub writing_buddy_enabled: bool,
     pub spellcheck_enabled: bool,
     pub spellcheck_lang: String,
+    pub live_preview_edit: bool,
     pub templates_enabled: bool,
     pub show_chapter_progress: bool,
     pub book_word_goal: usize,
@@ -154,8 +155,9 @@ impl Default for AppConfig {
             buddy_enabled: true,
             buddy_style: BuddyStyle::Nod,
             writing_buddy_enabled: true,
-            spellcheck_enabled: true,
+            spellcheck_enabled: false,
             spellcheck_lang: "en-US".to_string(),
+            live_preview_edit: false,
             templates_enabled: true,
             show_chapter_progress: true,
             book_word_goal: 500,
@@ -175,8 +177,8 @@ impl Default for AppConfig {
             discord_client_id: String::new(),
             vault_lock_hash: None,
             last_note_path: None,
-            window_w: 1240,
-            window_h: 740,
+            window_w: 1440,
+            window_h: 860,
         }
     }
 }

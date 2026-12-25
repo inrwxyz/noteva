@@ -24,10 +24,10 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTME
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, GetClientRect, GetMessageW, LoadCursorW, RegisterClassExW,
-    SendMessageW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, ICON_BIG, ICON_SMALL,
-    IDC_ARROW, MSG, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_SETICON, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics, LoadCursorW,
+    RegisterClassExW, SendMessageW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, ICON_BIG,
+    ICON_SMALL, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_SHOW, WM_SETICON, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 
 fn main() {
@@ -53,8 +53,16 @@ fn main() {
         .and_then(|p| vault.read_note_with_keys(p, &HashMap::new()).ok())
         .unwrap_or_default();
     let init_locked = cfg.vault_lock_hash.is_some();
-    let init_w = cfg.window_w.max(760);
-    let init_h = cfg.window_h.max(460);
+    let (scr_w, scr_h) = unsafe {
+        (GetSystemMetrics(SM_CXSCREEN).max(1024), GetSystemMetrics(SM_CYSCREEN).max(640))
+    };
+    let max_w = (scr_w - 48).max(760);
+    let max_h = (scr_h - 64).max(460);
+    // Keep a spacious centered default launch footprint even if an older config saved smaller values.
+    let init_w = cfg.window_w.max(1220).min(max_w);
+    let init_h = cfg.window_h.max(740).min(max_h);
+    let init_x = ((scr_w - init_w) / 2).max(16);
+    let init_y = ((scr_h - init_h) / 2 - 12).max(16);
 
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
@@ -78,8 +86,8 @@ fn main() {
             class_name,
             w!("Noteva"),
             WS_OVERLAPPEDWINDOW,
-            130,
-            76,
+            init_x,
+            init_y,
             init_w,
             init_h,
             None,

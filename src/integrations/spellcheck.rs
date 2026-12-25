@@ -58,7 +58,8 @@ fn u16_to_char_offset(text: &str, target_u16: u32) -> usize {
     text.chars().count()
 }
 
-/// Returns true if the span lies inside Markdown link/embed/comment syntax that should not be flagged.
+/// Returns true if the span lies inside Markdown metadata, code, links, paths, or identifiers
+/// that should not receive prose spellcheck underlines.
 fn is_ignored_span(text: &str, start_char: usize, len_char: usize) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let end = (start_char + len_char).min(chars.len());
@@ -66,12 +67,48 @@ fn is_ignored_span(text: &str, start_char: usize, len_char: usize) -> bool {
         return true;
     }
     let word: String = chars[start_char..end].iter().collect();
-    if word.contains("http") || word.contains("://") || word.len() <= 1 {
+    if word.len() <= 1
+        || word.contains("http")
+        || word.contains("://")
+        || word.contains('_')
+        || word.contains('-')
+        || word.contains('/')
+        || word.contains('\\')
+        || word.contains('.')
+        || word.chars().any(|c| c.is_ascii_digit())
+    {
         return true;
     }
-    // Skip words inside [[...]], ![[...]], or <!-- ... -->.
     let prefix: String = chars[..start_char].iter().collect();
     let suffix: String = chars[end..].iter().collect();
+
+    // Skip YAML frontmatter block (`---\n...\n---`) at the top of the document.
+    if text.starts_with("---\n") || text.starts_with("---\r\n") {
+        let after_open = text.find('\n').map(|i| i + 1).unwrap_or(0);
+        if let Some(close_rel) = text[after_open..].find("\n---") {
+            let fm_end_byte = after_open + close_rel + 4;
+            let fm_end_char = text[..fm_end_byte.min(text.len())].chars().count();
+            if start_char <= fm_end_char {
+                return true;
+            }
+        }
+    }
+    // Skip fenced code blocks (odd number of ``` delimiters before caret).
+    if prefix.matches("```").count() % 2 == 1 {
+        return true;
+    }
+    // Skip inline `code` spans on the current line.
+    let line_prefix = prefix.rsplit('\n').next().unwrap_or(&prefix);
+    if line_prefix.matches('`').count() % 2 == 1 {
+        return true;
+    }
+    // Skip tags like #design or #app/client.
+    if let Some(prev) = line_prefix.chars().next_back() {
+        if prev == '#' || prev == '/' || prev == '\\' || prev == '_' {
+            return true;
+        }
+    }
+    // Skip words inside [[...]], ![[...]], or <!-- ... -->.
     if let Some(open) = prefix.rfind("[[") {
         let closed = prefix[open + 2..].contains("]]");
         if !closed && suffix.contains("]]") {
@@ -260,5 +297,27 @@ impl SpellChecker {
         }
         self.suggest_cache.insert(key, out.clone());
         out.into_iter().take(max).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_frontmatter_code_paths_and_identifiers() {
+        let md = "---\ninitial_native_release: foo\n---\n\nSee `inexclient` and [[my-doc]] and #app/rust.\n\n```rust\nlet foobar = 1;\n```\n\nPlain teh typo.";
+        let fm_pos = md.find("foo").unwrap();
+        assert!(is_ignored_span(md, fm_pos, 3));
+        let code_pos = md.find("inexclient").unwrap();
+        assert!(is_ignored_span(md, code_pos, 10));
+        let link_pos = md.find("my-doc").unwrap();
+        assert!(is_ignored_span(md, link_pos, 6));
+        let tag_pos = md.find("app").unwrap();
+        assert!(is_ignored_span(md, tag_pos, 3));
+        let fence_pos = md.find("foobar").unwrap();
+        assert!(is_ignored_span(md, fence_pos, 6));
+        let prose_pos = md.find("teh").unwrap();
+        assert!(!is_ignored_span(md, prose_pos, 3));
     }
 }
