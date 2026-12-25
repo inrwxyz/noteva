@@ -198,3 +198,28 @@ fn chat_mode_organizes_cleanly_debounces_quotes_and_keeps_buffer_isolated() {
     assert!(flow.quote_started.is_none());
     assert!(flow.quote_text.is_empty());
 }
+
+#[test]
+fn external_folders_auto_detect_markdown_and_skip_hidden_dirs() {
+    let dir = temp_vault("ext_main");
+    let ext = temp_vault("ext_linked");
+    fs::create_dir_all(ext.join("sub")).unwrap();
+    fs::create_dir_all(ext.join(".hidden")).unwrap();
+    let ext_file = ext.join("sub").join("outside-note.md");
+    fs::write(&ext_file, "# Outside Note\nReadable anywhere.").unwrap();
+    fs::write(ext.join(".hidden").join("ignored.md"), "# Hidden").unwrap();
+
+    let mut v = Vault::open(dir.clone());
+    v.set_external_folders(&[ext.clone()], &HashMap::new());
+
+    let found = v.notes.iter().find(|n| n.path == ext_file).expect("external note loaded");
+    assert!(found.external);
+    assert!(!found.encrypted);
+    assert!(v.notes.iter().all(|n| !n.title.eq_ignore_ascii_case("Hidden")));
+
+    v.save_note_with_keys(&ext_file, "# Outside Note\nEdited cleanly.", &HashMap::new()).unwrap();
+    assert_eq!(fs::read_to_string(&ext_file).unwrap(), "# Outside Note\nEdited cleanly.");
+
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&ext);
+}

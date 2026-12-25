@@ -57,6 +57,13 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand { label: "Color: Amber", hint: "amber span", insert: "{color:amber}text{/color}", action: SlashAction::InsertText },
     SlashCommand { label: "Color: Rose", hint: "rose span", insert: "{color:rose}text{/color}", action: SlashAction::InsertText },
     SlashCommand { label: "Color: Purple", hint: "purple span", insert: "{color:purple}text{/color}", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Star", hint: "★ symbol", insert: "★ ", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Bolt", hint: "⚡ symbol", insert: "⚡ ", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Check", hint: "✓ symbol", insert: "✓ ", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Info", hint: "ℹ symbol", insert: "ℹ ", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Warn", hint: "⚠ symbol", insert: "⚠ ", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Diamond", hint: "◆ symbol", insert: "◆ ", action: SlashAction::InsertText },
+    SlashCommand { label: "Icon: Arrow", hint: "→ symbol", insert: "→ ", action: SlashAction::InsertText },
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

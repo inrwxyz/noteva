@@ -48,17 +48,6 @@ pub(crate) fn draw_bottom_bar(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) 
     };
     d2d.draw_ui_text(&save_lbl, 16.0, y, 126.0, BOTTOM_BAR_H, 10.5, t.text_muted, false, TextAlign::Left, true);
 
-    if st.cfg.smtc_enabled && st.media.active {
-        let track = if st.media.artist.is_empty() {
-            format!("{}  {}", if st.media.playing { "♪" } else { "❚❚" }, st.media.title)
-        } else {
-            format!("{}  {} — {}", if st.media.playing { "♪" } else { "❚❚" }, st.media.title, st.media.artist)
-        };
-        let r = Rect::new(146.0, y, (w - 390.0).max(80.0), BOTTOM_BAR_H);
-        d2d.draw_ui_text(&track, r.x, r.y, r.w, r.h, 10.5, t.playing_time, false, TextAlign::Left, true);
-        st.push_hit(r, HitAction::ToggleSmtcPlay);
-    }
-
     let words = count_words(&st.editor_text);
     let read_m = (words / 200).max(1);
     let sync_tag = match &st.sync_status {
@@ -395,15 +384,18 @@ pub(crate) fn draw_context_menu(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32
             let title = entry.as_ref().map(|n| n.title.clone()).unwrap_or_else(|| "Note".into());
             let done = entry.as_ref().map(|n| n.done).unwrap_or(false);
             let is_chapter = entry.as_ref().map(|n| n.kind == NoteKind::BookChapter).unwrap_or(false);
+            let is_external = entry.as_ref().map(|n| n.external).unwrap_or(false);
             let mut v = vec![
                 ("Open".into(), HitAction::OpenNote(path.clone())),
                 ("Rename".into(), HitAction::PromptRenameNote(path.clone())),
                 (if done { "Mark as Draft".into() } else { "Mark as Done".into() }, HitAction::ToggleNoteDone(path.clone())),
             ];
-            if !is_chapter {
+            if !is_chapter && !is_external {
                 v.push(("Add to Book...".into(), HitAction::PromptAddDocToBook(path.clone())));
             }
-            v.push(("Delete Note...".into(), HitAction::PromptDeleteNote(path, title)));
+            if !is_external {
+                v.push(("Delete Note...".into(), HitAction::PromptDeleteNote(path, title)));
+            }
             v
         }
     };
@@ -446,6 +438,7 @@ pub fn render_ui_to_d2d(d2d: &mut D2d, st: &mut AppState, win_w: f32, win_h: f32
         let body_y = TOP_BAR_H;
         let body_h = (h - TOP_BAR_H - BOTTOM_BAR_H).max(120.0);
         let show_side = !st.focus_mode
+            && st.cfg.show_side_panel
             && matches!(st.view, View::Write | View::Home)
             && w >= 760.0;
         let side_w = if show_side { SIDE_PANEL_W } else { 0.0 };
@@ -464,8 +457,14 @@ pub fn render_ui_to_d2d(d2d: &mut D2d, st: &mut AppState, win_w: f32, win_h: f32
             side_panel::draw(d2d, st, Rect::new(main_r.w, body_y, side_w, body_h), ambient);
         }
         draw_bottom_bar(d2d, st, w, h);
-        draw_modal(d2d, st, w, h);
-        draw_context_menu(d2d, st, w, h);
+        // Prevent clicks outside an open modal or context menu from triggering views underneath.
+        if st.modal.is_some() {
+            st.hit_zones.clear();
+            draw_modal(d2d, st, w, h);
+        } else if st.ctx_menu.is_some() {
+            st.hit_zones.clear();
+            draw_context_menu(d2d, st, w, h);
+        }
     }
 
     if let Some((msg, at)) = st.toast.clone() {

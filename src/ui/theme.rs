@@ -196,7 +196,18 @@ pub const THEME_NAMES: &[&str] = &[
 ];
 
 pub const FONT_NAMES: &[&str] = &[
-    "Georgia", "Segoe UI", "Cascadia Mono", "Consolas", "Arial", "Calibri", "Verdana", "Trebuchet MS",
+    "Georgia",
+    "Palatino Linotype",
+    "Garamond",
+    "Times New Roman",
+    "Segoe UI",
+    "Bahnschrift",
+    "Calibri",
+    "Verdana",
+    "Trebuchet MS",
+    "Segoe Print",
+    "Cascadia Mono",
+    "Consolas",
 ];
 
 pub fn get_theme(name: &str) -> Theme {

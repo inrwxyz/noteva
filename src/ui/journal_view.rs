@@ -85,7 +85,13 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     }
     y += 42.0;
 
-    let mut entries: Vec<_> = st.vault.notes.clone();
+    let mut entries: Vec<_> = st
+        .vault
+        .notes
+        .iter()
+        .filter(|n| !st.select_mode || !n.external)
+        .cloned()
+        .collect();
     entries.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.title.cmp(&b.title)));
 
     d2d.push_clip(area.x, y, area.w, area.y + area.h - y);

@@ -10,6 +10,13 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.view = View::Home;
             ctx.st.input_focus = InputFocus::None;
         }
+        HitAction::NavBack => {
+            ctx.st.view = ctx.st.prev_view;
+            ctx.st.focus_mode = false;
+            if ctx.st.view == View::Write && !ctx.st.flow.active {
+                ctx.st.input_focus = InputFocus::Editor;
+            }
+        }
         HitAction::NavWrite => {
             ctx.st.view = View::Write;
             ctx.st.input_focus = InputFocus::Editor;
@@ -45,6 +52,10 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.view = View::Write;
                 ctx.st.input_focus = InputFocus::Editor;
             }
+        }
+        HitAction::ToggleSidePanel => {
+            ctx.st.cfg.show_side_panel = !ctx.st.cfg.show_side_panel;
+            ctx.st.cfg.save();
         }
         HitAction::ToggleSmtcPlay => ctx.st.smtc.send(MediaCmd::TogglePlayPause),
         HitAction::SmtcPrev => ctx.st.smtc.send(MediaCmd::Prev),
@@ -224,13 +235,25 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.flow.clear_runtime();
             ctx.st.editor_mode = m;
             ctx.st.editor_toolbar_open = false;
+            ctx.st.mode_menu_open = false;
             ctx.st.editor_scroll = 0.0;
             if m == EditorMode::Write {
                 ctx.st.input_focus = InputFocus::Editor;
             }
         }
         HitAction::ToggleEditorToolbar => {
+            ctx.st.mode_menu_open = false;
             ctx.st.editor_toolbar_open = !ctx.st.editor_toolbar_open;
+        }
+        HitAction::ToggleModeMenu => {
+            ctx.st.editor_toolbar_open = false;
+            ctx.st.mode_menu_open = !ctx.st.mode_menu_open;
+        }
+        HitAction::InsertSymbol(sym) => {
+            replace_selection(ctx, sym);
+        }
+        HitAction::InsertColorSpan(cname) => {
+            wrap_selection(ctx, &format!("{{color:{cname}}}"), "{/color}");
         }
         HitAction::ToggleTaskCheckbox(line_idx) => {
             if let Some(updated) = crate::core::markdown::toggle_task_line(&ctx.st.editor_text, line_idx) {
@@ -544,11 +567,34 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.cfg.vault_dir = dir.clone();
                 ctx.st.cfg.save();
                 ctx.st.vault = Vault::open(dir);
+                ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
                 preload_covers(&ctx.d2d, &mut ctx.st);
                 if let Some(first) = ctx.st.vault.notes.first().cloned() {
                     open_note(ctx, first.path);
                 }
                 ctx.st.show_toast("Vault folder switched");
+            }
+        }
+        HitAction::AddExternalFolder => {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                if dir == ctx.st.vault.root {
+                    ctx.st.show_toast("That folder is already your active vault");
+                } else if !ctx.st.cfg.external_folders.iter().any(|p| p == &dir) {
+                    ctx.st.cfg.external_folders.push(dir);
+                    ctx.st.cfg.save();
+                    ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
+                    ctx.st.show_toast("External Markdown folder linked");
+                } else {
+                    ctx.st.show_toast("Folder already linked");
+                }
+            }
+        }
+        HitAction::RemoveExternalFolder(idx) => {
+            if idx < ctx.st.cfg.external_folders.len() {
+                ctx.st.cfg.external_folders.remove(idx);
+                ctx.st.cfg.save();
+                ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
+                ctx.st.show_toast("Folder unlinked (files kept)");
             }
         }
         HitAction::OpenVaultFolder => open_folder_in_explorer(&ctx.st.vault.root),

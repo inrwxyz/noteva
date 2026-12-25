@@ -38,11 +38,13 @@ const CHANNEL_TOL: i32 = 6;
 fn build_state(vault_dir: PathBuf) -> AppState {
     let mut cfg = AppConfig::default();
     cfg.vault_dir = vault_dir.clone();
-    cfg.theme_name = "Onyx".to_string();
+    cfg.theme_name = "Graphite".to_string();
     cfg.bg_style = BgStyle::Standard;
     cfg.font_family = "Georgia".to_string();
     cfg.editor_font_size = 14.5;
+    cfg.rounded_corners = true;
     cfg.ui_scale = 1.0;
+    cfg.show_side_panel = true;
     cfg.spellcheck_enabled = false;
     cfg.flow_enabled = true;
     cfg.flow_style = FlowFeedbackStyle::Nudges;
@@ -82,8 +84,11 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         editor_rect: Rect::new(0.0, 0.0, 600.0, 400.0),
         editor_dirty: false,
         editor_toolbar_open: false,
+        mode_menu_open: false,
         toolbar_toggle_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         toolbar_popover_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+        mode_toggle_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+        mode_menu_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         popup_selected: 0,
         popup_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         last_edit_at: None,
@@ -411,11 +416,15 @@ fn main() {
         "Multi-select mode must never expose bulk delete buttons"
     );
 
-    // 9. Settings Appearance showcasing Onyx metallic dark theme.
+    // 9. Settings Appearance showcasing default Graphite theme & rounded corners ON.
     st.select_mode = false;
     st.view = View::Settings;
     st.settings_tab = SettingsTab::Appearance;
     snap("09_settings_onyx", &mut st, &mut d2d);
+
+    // 10. Settings Typography showcasing 12 font styles + live preview card.
+    st.settings_tab = SettingsTab::Typography;
+    snap("10_settings_typography", &mut st, &mut d2d);
 
     let mut failed = false;
     if !capture_mode {
@@ -471,6 +480,7 @@ fn name_to_static(s: &str) -> &'static str {
         "07_editor_chat_mode" => "07_editor_chat_mode",
         "08_journal_select_mode" => "08_journal_select_mode",
         "09_settings_onyx" => "09_settings_onyx",
+        "10_settings_typography" => "10_settings_typography",
         _ => "scene",
     }
 }

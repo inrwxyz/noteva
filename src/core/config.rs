@@ -104,6 +104,8 @@ pub struct AppConfig {
     pub rounded_corners: bool,
     pub ui_scale: f32,
     pub show_board: bool,
+    pub show_side_panel: bool,
+    pub external_folders: Vec<PathBuf>,
     pub smtc_enabled: bool,
     pub buddy_enabled: bool,
     pub buddy_style: BuddyStyle,
@@ -137,13 +139,15 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             vault_dir: default_vault_dir(),
-            theme_name: "Onyx".to_string(),
+            theme_name: "Graphite".to_string(),
             bg_style: BgStyle::Standard,
             font_family: "Georgia".to_string(),
             editor_font_size: 15.0,
-            rounded_corners: false,
+            rounded_corners: true,
             ui_scale: 1.0,
             show_board: true,
+            show_side_panel: true,
+            external_folders: Vec::new(),
             smtc_enabled: true,
             buddy_enabled: true,
             buddy_style: BuddyStyle::Nod,
@@ -169,8 +173,8 @@ impl Default for AppConfig {
             discord_client_id: String::new(),
             vault_lock_hash: None,
             last_note_path: None,
-            window_w: 1120,
-            window_h: 660,
+            window_w: 1240,
+            window_h: 740,
         }
     }
 }

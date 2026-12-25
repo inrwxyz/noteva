@@ -141,11 +141,22 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if ctx.st.input_focus == InputFocus::TitleEdit && !ctx.st.title_edit_rect.contains(x, y) {
                 commit_title_edit(ctx);
             }
+            // Clicking outside an open toolbar strip or mode dropdown dismisses it without clicking through.
+            if ctx.st.mode_menu_open
+                && !ctx.st.mode_toggle_rect.contains(x, y)
+                && !ctx.st.mode_menu_rect.contains(x, y)
+            {
+                ctx.st.mode_menu_open = false;
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
             if ctx.st.editor_toolbar_open
                 && !ctx.st.toolbar_toggle_rect.contains(x, y)
                 && !ctx.st.toolbar_popover_rect.contains(x, y)
             {
                 ctx.st.editor_toolbar_open = false;
+                req_redraw(hwnd);
+                return LRESULT(0);
             }
             for (r, act) in ctx.st.hit_zones.clone().into_iter().rev() {
                 if r.contains(x, y) {
@@ -425,6 +436,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if vk == VK_ESCAPE.0 {
                 if ctx.st.ctx_menu.is_some() {
                     ctx.st.ctx_menu = None;
+                } else if ctx.st.mode_menu_open {
+                    ctx.st.mode_menu_open = false;
                 } else if ctx.st.editor_toolbar_open {
                     ctx.st.editor_toolbar_open = false;
                 } else if ctx.st.modal.is_some() {

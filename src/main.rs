@@ -35,7 +35,10 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     let cfg = AppConfig::load();
-    let vault = Vault::open(cfg.vault_dir.clone());
+    let mut vault = Vault::open(cfg.vault_dir.clone());
+    if !cfg.external_folders.is_empty() {
+        vault.set_external_folders(&cfg.external_folders, &HashMap::new());
+    }
     let theme = get_theme(&cfg.theme_name);
     let spell = SpellChecker::new(&cfg.spellcheck_lang);
     let init_note = cfg
@@ -125,8 +128,11 @@ fn main() {
             editor_rect: Rect::new(0.0, 0.0, 600.0, 400.0),
             editor_dirty: false,
             editor_toolbar_open: false,
+            mode_menu_open: false,
             toolbar_toggle_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
             toolbar_popover_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+            mode_toggle_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+            mode_menu_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
             popup_selected: 0,
             popup_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
             last_edit_at: None,

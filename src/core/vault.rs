@@ -74,6 +74,7 @@ pub struct NoteEntry {
     pub links: Vec<String>,
     pub encrypted: bool,
     pub done: bool,
+    pub external: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +89,7 @@ pub struct TrashItem {
 #[derive(Debug, Clone, Default)]
 pub struct Vault {
     pub root: PathBuf,
+    pub external_folders: Vec<PathBuf>,
     pub books: Vec<BookInfo>,
     pub notes: Vec<NoteEntry>,
 }
@@ -416,6 +418,7 @@ impl Vault {
         ensure_default_templates(&root);
         let mut vault = Self {
             root,
+            external_folders: Vec::new(),
             books: Vec::new(),
             notes: Vec::new(),
         };
@@ -468,6 +471,11 @@ impl Vault {
 
     pub fn reload(&mut self) {
         self.reload_with_keys(&HashMap::new());
+    }
+
+    pub fn set_external_folders(&mut self, folders: &[PathBuf], book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) {
+        self.external_folders = folders.to_vec();
+        self.reload_with_keys(book_keys);
     }
 
     pub fn reload_with_keys(&mut self, book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) {
@@ -567,6 +575,21 @@ impl Vault {
             }
         }
 
+        // Scan user-linked external Markdown folders (read/write only; never encrypted or locked).
+        let ext_list = self.external_folders.clone();
+        for folder in ext_list {
+            if !folder.is_dir() || folder == self.root {
+                continue;
+            }
+            let label = folder
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("External")
+                .to_string();
+            let slug = format!("ext:{}", slugify(&label));
+            self.scan_md_dir_ext(&folder, NoteKind::Document, &slug, &label, book_keys, true);
+        }
+
         // Resolve bundled document reference counts and include their words/done status on books.
         for b in &mut self.books {
             let mut ref_count = 0usize;
@@ -596,16 +619,32 @@ impl Vault {
         title: &str,
         book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
     ) {
+        self.scan_md_dir_ext(dir, kind, slug, title, book_keys, false);
+    }
+
+    fn scan_md_dir_ext(
+        &mut self,
+        dir: &Path,
+        kind: NoteKind,
+        slug: &str,
+        title: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+        external: bool,
+    ) {
         let Ok(rd) = fs::read_dir(dir) else {
             return;
         };
         let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
         for p in entries {
+            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if fname.starts_with('.') {
+                continue;
+            }
             if p.is_dir() {
-                self.scan_md_dir(&p, kind, slug, title, book_keys);
+                self.scan_md_dir_ext(&p, kind, slug, title, book_keys, external);
             } else if p.is_file() && is_plain_md_file(&p) {
-                self.push_note(&p, kind, slug, title, book_keys);
+                self.push_note_ext(&p, kind, slug, title, book_keys, external);
             }
         }
     }
@@ -617,6 +656,18 @@ impl Vault {
         book_slug: &str,
         book_title: &str,
         book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+    ) {
+        self.push_note_ext(path, kind, book_slug, book_title, book_keys, false);
+    }
+
+    fn push_note_ext(
+        &mut self,
+        path: &Path,
+        kind: NoteKind,
+        book_slug: &str,
+        book_title: &str,
+        book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
+        external: bool,
     ) {
         let stem = note_stem_from_path(path);
         let encrypted = is_enc_note_file(path);
@@ -650,6 +701,7 @@ impl Vault {
             links,
             encrypted,
             done,
+            external,
         });
     }
 
@@ -1341,7 +1393,7 @@ impl Vault {
     pub fn standalone_docs(&self) -> Vec<NoteEntry> {
         self.notes
             .iter()
-            .filter(|n| n.kind != NoteKind::BookChapter)
+            .filter(|n| n.kind != NoteKind::BookChapter && !n.external)
             .cloned()
             .collect()
     }

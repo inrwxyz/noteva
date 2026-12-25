@@ -224,13 +224,18 @@ impl D2d {
 
     pub fn set_font_family(&mut self, name: &str) {
         let chosen = match name {
+            "Palatino Linotype" => "Palatino Linotype",
+            "Garamond" => "Garamond",
+            "Times New Roman" => "Times New Roman",
             "Segoe UI" => "Segoe UI",
-            "Cascadia Mono" => "Cascadia Mono",
-            "Consolas" => "Consolas",
-            "Arial" => "Arial",
+            "Bahnschrift" => "Bahnschrift",
             "Calibri" => "Calibri",
             "Verdana" => "Verdana",
             "Trebuchet MS" => "Trebuchet MS",
+            "Segoe Print" => "Segoe Print",
+            "Cascadia Mono" => "Cascadia Mono",
+            "Consolas" => "Consolas",
+            "Arial" => "Arial",
             _ => "Georgia",
         };
         if chosen != self.font_family {

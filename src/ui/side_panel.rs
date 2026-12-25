@@ -44,28 +44,28 @@ pub fn draw_cover_card(d2d: &mut D2d, st: &AppState, slug: &str, title: &str, su
                 t.top_bg.with_alpha(0.68)
             },
         );
-        d2d.draw_line(r.x + spine_w, r.y, r.x + spine_w, r.y + r.h, t.title_text.with_alpha(0.24), 1.0);
-        // Crisp stacked-page edge cue on the right side.
-        d2d.draw_line(r.x + r.w - 3.0, r.y + 4.0, r.x + r.w - 3.0, r.y + r.h - 4.0, t.text_dim.with_alpha(0.22), 1.0);
-        // Top bookmark ribbon notch positioned beside the spine so right-side menus/Cover button stay clear.
-        let rib_w = 8.0;
+        d2d.draw_line(r.x + spine_w, r.y, r.x + spine_w, r.y + r.h, t.divider, 1.0);
+        // Subtle stacked-page edge cue on the right side.
+        d2d.draw_line(r.x + r.w - 3.0, r.y + 4.0, r.x + r.w - 3.0, r.y + r.h - 4.0, t.divider.with_alpha(0.65), 1.0);
+        // Top bookmark ribbon notch positioned beside the spine.
+        let rib_w = 7.0;
         let rib_x = r.x + spine_w + 10.0;
-        let rib_h = if r.h >= 120.0 { 22.0 } else { 14.0 };
-        d2d.fill_rect(rib_x, r.y, rib_w, rib_h, t.title_text.with_alpha(0.45));
+        let rib_h = if r.h >= 120.0 { 20.0 } else { 13.0 };
+        d2d.fill_rect(rib_x, r.y, rib_w, rib_h, t.border_focus.with_alpha(0.55));
         // Centered minimal open-book emblem when the card is tall enough.
         if r.h >= 120.0 {
             let ex = r.x + spine_w + (r.w - spine_w) * 0.5;
             let ey = r.y + r.h * 0.36;
             let wing = (r.w * 0.13).clamp(13.0, 22.0);
             let hh = (wing * 0.62).clamp(8.0, 14.0);
-            let ec = t.title_text.with_alpha(0.55);
-            d2d.draw_line(ex, ey - hh * 0.7, ex - wing, ey - hh, ec, 1.3);
-            d2d.draw_line(ex - wing, ey - hh, ex - wing, ey + hh, ec, 1.2);
-            d2d.draw_line(ex - wing, ey + hh, ex, ey + hh * 0.75, ec, 1.2);
-            d2d.draw_line(ex, ey - hh * 0.7, ex + wing, ey - hh, t.artist_text.with_alpha(0.52), 1.3);
-            d2d.draw_line(ex + wing, ey - hh, ex + wing, ey + hh, t.artist_text.with_alpha(0.52), 1.2);
-            d2d.draw_line(ex + wing, ey + hh, ex, ey + hh * 0.75, t.artist_text.with_alpha(0.52), 1.2);
-            d2d.draw_line(ex, ey - hh * 0.75, ex, ey + hh * 0.78, ec, 1.3);
+            let ec = t.text_dim.with_alpha(0.75);
+            d2d.draw_line(ex, ey - hh * 0.7, ex - wing, ey - hh, ec, 1.25);
+            d2d.draw_line(ex - wing, ey - hh, ex - wing, ey + hh, ec, 1.15);
+            d2d.draw_line(ex - wing, ey + hh, ex, ey + hh * 0.75, ec, 1.15);
+            d2d.draw_line(ex, ey - hh * 0.7, ex + wing, ey - hh, t.text_dim.with_alpha(0.6), 1.25);
+            d2d.draw_line(ex + wing, ey - hh, ex + wing, ey + hh, t.text_dim.with_alpha(0.6), 1.15);
+            d2d.draw_line(ex + wing, ey + hh, ex, ey + hh * 0.75, t.text_dim.with_alpha(0.6), 1.15);
+            d2d.draw_line(ex, ey - hh * 0.75, ex, ey + hh * 0.78, ec, 1.25);
             // Subtle cover rule below the emblem.
             d2d.draw_line(ex - wing * 0.8, ey + hh + 10.0, ex + wing * 0.8, ey + hh + 10.0, t.divider.with_alpha(0.85), 1.0);
         }

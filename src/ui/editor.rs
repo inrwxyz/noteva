@@ -94,6 +94,12 @@ fn hash_tag_seed(tag: &str) -> usize {
     tag.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize))
 }
 
+fn draw_save_icon(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
+    d2d.stroke_rounded(cx - 5.2, cy - 5.2, 10.4, 10.4, 1.2, col, 1.2);
+    d2d.stroke_rect(cx - 3.0, cy - 5.2, 6.0, 3.6, col, 1.0);
+    d2d.stroke_rect(cx - 2.8, cy + 1.0, 5.6, 4.2, col, 1.0);
+}
+
 fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     let t = st.theme.clone();
     let ty = area.y + 8.0;
@@ -107,56 +113,57 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
         .unwrap_or_else(|| "Untitled".to_string());
     let entry_date = entry.as_ref().map(|n| n.date.clone()).unwrap_or_default();
 
-    // Right side stays collapsed to a single sleek mode/tools trigger button.
-    let chat_on = st.flow.active && st.cfg.flow_enabled;
-    let mode_lbl = if chat_on {
-        "Chat"
-    } else if st.editor_mode == EditorMode::Read {
-        "Read"
-    } else {
-        "Write"
-    };
-    let toggle_w = 82.0;
-    let toggle_r = Rect::new(area.x + area.w - 22.0 - toggle_w, ty, toggle_w, bh);
-    st.toolbar_toggle_rect = toggle_r;
-    let hov = st.is_hovered(toggle_r);
-    d2d.fill_rounded(
-        toggle_r.x,
-        toggle_r.y,
-        toggle_r.w,
-        toggle_r.h,
-        2.0,
-        if st.editor_toolbar_open || hov { t.control_active } else { t.control_bg },
-    );
-    d2d.stroke_rounded(
-        toggle_r.x,
-        toggle_r.y,
-        toggle_r.w,
-        toggle_r.h,
-        2.0,
-        if st.editor_toolbar_open || chat_on { t.border_focus } else { t.divider },
-        1.0,
-    );
-    if chat_on {
-        draw_chat_icon(d2d, toggle_r.x + 14.0, toggle_r.y + bh * 0.5, t.settings_accent);
-    } else {
-        draw_sliders_icon(d2d, toggle_r.x + 14.0, toggle_r.y + bh * 0.5, if st.editor_toolbar_open { t.title_text } else { t.text_muted });
-    }
-    d2d.draw_ui_text(mode_lbl, toggle_r.x + 24.0, toggle_r.y, toggle_r.w - 38.0, bh, 10.6, t.text_bright, true, TextAlign::Center, true);
-    if st.editor_dirty {
-        d2d.fill_circle(toggle_r.x + toggle_r.w - 10.0, toggle_r.y + bh * 0.5, 2.5, t.settings_accent);
-    } else {
-        let cx = toggle_r.x + toggle_r.w - 10.0;
-        let cy = toggle_r.y + bh * 0.5;
-        d2d.draw_line(cx - 2.6, cy - 1.2, cx, cy + 1.5, t.text_muted, 1.15);
-        d2d.draw_line(cx, cy + 1.5, cx + 2.6, cy - 1.2, t.text_muted, 1.15);
-    }
-    st.push_hit(toggle_r, HitAction::ToggleEditorToolbar);
-    st.push_tip(toggle_r, "Mode & Tools (Ctrl+E / Ctrl+Shift+C)");
+    // Right side inline controls (right-to-left): Tools | Save icon | Chat pill | Write/Read dropdown
+    let mut rx = area.x + area.w - 22.0;
 
-    // Subtle date readout left of the trigger pill when not in Write edit mode.
-    let mut right_limit = toggle_r.x - 10.0;
-    if !entry_date.is_empty() {
+    let tools_r = Rect::new(rx - 26.0, ty, 26.0, bh);
+    st.toolbar_toggle_rect = tools_r;
+    let thov = st.is_hovered(tools_r);
+    d2d.fill_rounded(tools_r.x, tools_r.y, tools_r.w, tools_r.h, 2.0, if st.editor_toolbar_open || thov { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(tools_r.x, tools_r.y, tools_r.w, tools_r.h, 2.0, if st.editor_toolbar_open { t.border_focus } else { t.divider }, 1.0);
+    draw_sliders_icon(d2d, tools_r.x + 13.0, tools_r.y + bh * 0.5, if st.editor_toolbar_open { t.title_text } else { t.text_muted });
+    st.push_hit(tools_r, HitAction::ToggleEditorToolbar);
+    st.push_tip(tools_r, "Formatting & Insert Tools");
+    rx = tools_r.x - 4.0;
+
+    let save_r = Rect::new(rx - 26.0, ty, 26.0, bh);
+    let shov = st.is_hovered(save_r);
+    d2d.fill_rounded(save_r.x, save_r.y, save_r.w, save_r.h, 2.0, if shov { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(save_r.x, save_r.y, save_r.w, save_r.h, 2.0, if st.editor_dirty { t.settings_accent } else { t.divider }, 1.0);
+    draw_save_icon(d2d, save_r.x + 13.0, save_r.y + bh * 0.5, if st.editor_dirty { t.settings_accent } else { t.text_muted });
+    st.push_hit(save_r, HitAction::SaveNow);
+    st.push_tip(save_r, "Save (Ctrl+S)");
+    rx = save_r.x - 4.0;
+
+    let chat_on = st.flow.active && st.cfg.flow_enabled;
+    if st.cfg.flow_enabled {
+        let chat_r = Rect::new(rx - 58.0, ty, 58.0, bh);
+        let chov = st.is_hovered(chat_r);
+        d2d.fill_rounded(chat_r.x, chat_r.y, chat_r.w, chat_r.h, 2.0, if chat_on || chov { t.control_active } else { t.control_bg });
+        d2d.stroke_rounded(chat_r.x, chat_r.y, chat_r.w, chat_r.h, 2.0, if chat_on { t.settings_accent } else { t.divider }, 1.0);
+        draw_chat_icon(d2d, chat_r.x + 14.0, chat_r.y + bh * 0.5, if chat_on { t.settings_accent } else { t.text_muted });
+        d2d.draw_ui_text("Chat", chat_r.x + 22.0, chat_r.y, chat_r.w - 26.0, bh, 10.6, if chat_on { t.text_bright } else { t.text_muted }, chat_on, TextAlign::Center, true);
+        st.push_hit(chat_r, HitAction::ToggleChatMode);
+        st.push_tip(chat_r, "Toggle Chat Mode (Ctrl+Shift+C)");
+        rx = chat_r.x - 4.0;
+    }
+
+    let mode_lbl = if st.editor_mode == EditorMode::Read { "Read" } else { "Write" };
+    let mode_r = Rect::new(rx - 66.0, ty, 66.0, bh);
+    st.mode_toggle_rect = mode_r;
+    let mhov = st.is_hovered(mode_r);
+    d2d.fill_rounded(mode_r.x, mode_r.y, mode_r.w, mode_r.h, 2.0, if st.mode_menu_open || mhov { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(mode_r.x, mode_r.y, mode_r.w, mode_r.h, 2.0, if st.mode_menu_open { t.border_focus } else { t.divider }, 1.0);
+    d2d.draw_ui_text(mode_lbl, mode_r.x + 6.0, mode_r.y, mode_r.w - 22.0, bh, 10.6, t.text_bright, true, TextAlign::Center, true);
+    let cx = mode_r.x + mode_r.w - 11.0;
+    let cy = mode_r.y + bh * 0.5;
+    d2d.draw_line(cx - 2.6, cy - 1.2, cx, cy + 1.5, t.text_muted, 1.15);
+    d2d.draw_line(cx, cy + 1.5, cx + 2.6, cy - 1.2, t.text_muted, 1.15);
+    st.push_hit(mode_r, HitAction::ToggleModeMenu);
+    st.push_tip(mode_r, "Switch Write / Read (Ctrl+E)");
+
+    let mut right_limit = mode_r.x - 10.0;
+    if !entry_date.is_empty() && right_limit - 86.0 > left_x + 120.0 {
         d2d.draw_ui_text(&entry_date, right_limit - 86.0, ty, 86.0, bh, 10.4, t.text_dim, false, TextAlign::Right, true);
         right_limit -= 96.0;
     }
@@ -193,109 +200,90 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
 }
 
 fn draw_toolbar_popover(d2d: &mut D2d, st: &mut AppState, area: Rect) {
+    let t = st.theme.clone();
+
+    // Small Write / Read dropdown directly under the Write/Read pill.
+    if st.mode_menu_open {
+        let mw = 92.0;
+        let mh = 56.0;
+        let mx = (st.mode_toggle_rect.x + st.mode_toggle_rect.w - mw).clamp(area.x + 8.0, (area.x + area.w - mw - 8.0).max(area.x + 8.0));
+        let my = st.mode_toggle_rect.y + st.mode_toggle_rect.h + 4.0;
+        let mr = Rect::new(mx, my, mw, mh);
+        st.mode_menu_rect = mr;
+        d2d.fill_rounded(mr.x, mr.y, mr.w, mr.h, 2.0, t.top_bg.with_alpha(0.98));
+        d2d.stroke_rounded(mr.x, mr.y, mr.w, mr.h, 2.0, t.border_focus, 1.0);
+        for (i, (lbl, mode)) in [("Write", EditorMode::Write), ("Read", EditorMode::Read)].into_iter().enumerate() {
+            let rr = Rect::new(mr.x + 4.0, mr.y + 4.0 + i as f32 * 24.0, mw - 8.0, 24.0);
+            let active = st.editor_mode == mode && !st.flow.active;
+            if active || st.is_hovered(rr) {
+                d2d.fill_rounded(rr.x, rr.y, rr.w, rr.h, 2.0, t.control_active);
+            }
+            d2d.draw_ui_text(lbl, rr.x + 8.0, rr.y, rr.w - 16.0, rr.h, 11.0, if active { t.settings_accent } else { t.text_bright }, active, TextAlign::Left, true);
+            st.push_hit(rr, HitAction::SetEditorMode(mode));
+        }
+    } else {
+        st.mode_menu_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
+    }
+
     if !st.editor_toolbar_open {
         st.toolbar_popover_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
         return;
     }
-    let t = st.theme.clone();
-    let pw = 326.0;
-    let ph = 116.0;
+
+    // Sleek single horizontal strip expanding leftward beneath the toolbar line.
+    let strip_btns: &[(&str, f32, HitAction, &str)] = &[
+        ("H1", 26.0, HitAction::FormatH1, "Heading 1"),
+        ("H2", 26.0, HitAction::FormatH2, "Heading 2"),
+        ("B", 22.0, HitAction::FormatBold, "Bold (Ctrl+B)"),
+        ("I", 22.0, HitAction::FormatItalic, "Italic (Ctrl+I)"),
+        ("==", 26.0, HitAction::FormatHighlight, "Highlight (Ctrl+H)"),
+        ("`", 22.0, HitAction::FormatCode, "Inline Code"),
+        (">", 22.0, HitAction::FormatQuote, "Quote"),
+        ("•", 22.0, HitAction::FormatBullet, "Bullet List"),
+        ("1.", 22.0, HitAction::FormatNumbered, "Numbered List"),
+        ("☐", 22.0, HitAction::FormatCheck, "Task Item"),
+        ("---", 26.0, HitAction::InsertDivider, "Divider"),
+        ("Tbl", 28.0, HitAction::InsertTable, "Table"),
+        ("Note", 34.0, HitAction::InsertCallout, "Callout"),
+        ("Code", 34.0, HitAction::InsertCodeBlock, "Code Block"),
+        ("Date", 32.0, HitAction::InsertDate, "Timestamp"),
+        ("Img", 28.0, HitAction::AttachImage, "Attach Image"),
+        ("[[]]", 26.0, HitAction::InsertLink, "Link Note"),
+        ("★", 22.0, HitAction::InsertSymbol("★ "), "Insert Star Icon"),
+        ("Clr", 26.0, HitAction::InsertColorSpan("teal"), "Teal Text Color"),
+    ];
+    let gap = 2.5_f32;
+    let total_btn_w: f32 = strip_btns.iter().map(|(_, w, _, _)| *w).sum::<f32>()
+        + (strip_btns.len().saturating_sub(1) as f32) * gap;
+    let pw = (total_btn_w + 14.0).min((area.w - 24.0).max(160.0));
+    let ph = 34.0;
     let px = (st.toolbar_toggle_rect.x + st.toolbar_toggle_rect.w - pw).clamp(area.x + 12.0, (area.x + area.w - pw - 12.0).max(area.x + 12.0));
-    let py = st.toolbar_toggle_rect.y + st.toolbar_toggle_rect.h + 6.0;
+    let py = area.y + 45.0;
     let pr = Rect::new(px, py, pw, ph);
     st.toolbar_popover_rect = pr;
 
     d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.top_bg.with_alpha(0.98));
     d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.border_focus, 1.0);
 
-    let chat_on = st.flow.active && st.cfg.flow_enabled;
-    let w_act = st.editor_mode == EditorMode::Write && !chat_on;
-    let r_act = st.editor_mode == EditorMode::Read && !chat_on;
-
-    // Row 1: Save | Write | Read | Chat
-    let mut rx = pr.x + 8.0;
-    let ry1 = pr.y + 8.0;
-    let modes: Vec<(&str, f32, bool, HitAction)> = {
-        let mut v = vec![
-            ("Save", 74.0, false, HitAction::SaveNow),
-            ("Write", 75.0, w_act, HitAction::SetEditorMode(EditorMode::Write)),
-            ("Read", 74.0, r_act, HitAction::SetEditorMode(EditorMode::Read)),
-        ];
-        if st.cfg.flow_enabled {
-            v.push(("Chat", 75.0, chat_on, HitAction::ToggleChatMode));
+    let mut bx = pr.x + 7.0;
+    for (lbl, bw, act, tip) in strip_btns {
+        if bx + *bw > pr.x + pr.w - 6.0 {
+            break;
         }
-        v
-    };
-    for (lbl, bw, active, act) in modes {
-        let br = Rect::new(rx, ry1, bw, 26.0);
-        let hov = st.is_hovered(br);
-        d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if active || hov { t.control_active } else { t.control_bg });
-        if active {
-            d2d.stroke_rounded(br.x, br.y, br.w, br.h, 2.0, t.settings_accent, 1.0);
-        }
-        d2d.draw_ui_text(
-            lbl,
-            br.x,
-            br.y,
-            br.w,
-            br.h,
-            10.8,
-            if active { t.text_bright } else if lbl == "Save" && st.editor_dirty { t.settings_accent } else { t.text_muted },
-            active || (lbl == "Save" && st.editor_dirty),
-            TextAlign::Center,
-            true,
-        );
-        st.push_hit(br, act);
-        rx += bw + 4.0;
-    }
-
-    d2d.draw_line(pr.x + 8.0, ry1 + 32.0, pr.x + pr.w - 8.0, ry1 + 32.0, t.divider, 1.0);
-
-    // Row 2: Text formatting
-    let ry2 = ry1 + 38.0;
-    let mut fx = pr.x + 8.0;
-    let fmt_btns: &[(&str, f32, HitAction, &str)] = &[
-        ("H1", 38.0, HitAction::FormatH1, "Heading 1"),
-        ("H2", 38.0, HitAction::FormatH2, "Heading 2"),
-        ("B", 34.0, HitAction::FormatBold, "Bold (Ctrl+B)"),
-        ("I", 34.0, HitAction::FormatItalic, "Italic (Ctrl+I)"),
-        ("==", 38.0, HitAction::FormatHighlight, "Highlight (Ctrl+H)"),
-        ("`", 34.0, HitAction::FormatCode, "Inline Code"),
-        (">", 34.0, HitAction::FormatQuote, "Quote"),
-        ("---", 39.0, HitAction::InsertDivider, "Divider"),
-    ];
-    for (lbl, bw, act, tip) in fmt_btns {
-        let br = Rect::new(fx, ry2, *bw, 24.0);
+        let br = Rect::new(bx, pr.y + 5.0, *bw, 24.0);
         let hov = st.is_hovered(br);
         d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if hov { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 10.2, if hov { t.text_bright } else { t.text_muted }, *lbl == "B", TextAlign::Center, true);
+        let col = if *lbl == "Clr" {
+            t.inline_color("teal")
+        } else if hov {
+            t.text_bright
+        } else {
+            t.text_muted
+        };
+        d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 9.8, col, *lbl == "B", TextAlign::Center, true);
         st.push_hit(br, act.clone());
         st.push_tip(br, tip);
-        fx += *bw + 3.0;
-    }
-
-    // Row 3: Quick inserts (sized to flush cleanly with Row 1 and Row 2 right edges)
-    let ry3 = ry2 + 30.0;
-    let mut ix = pr.x + 8.0;
-    let ins_btns: &[(&str, f32, HitAction, &str)] = &[
-        ("•", 24.0, HitAction::FormatBullet, "Bullet List"),
-        ("1.", 24.0, HitAction::FormatNumbered, "Numbered List"),
-        ("☐", 24.0, HitAction::FormatCheck, "Task Item"),
-        ("Tbl", 36.0, HitAction::InsertTable, "Insert Table"),
-        ("Note", 42.0, HitAction::InsertCallout, "Insert Callout"),
-        ("Code", 40.0, HitAction::InsertCodeBlock, "Insert Code Block"),
-        ("Date", 38.0, HitAction::InsertDate, "Insert Timestamp"),
-        ("Img", 32.0, HitAction::AttachImage, "Attach Image"),
-        ("[[]]", 30.0, HitAction::InsertLink, "Link Note"),
-    ];
-    for (lbl, bw, act, tip) in ins_btns {
-        let br = Rect::new(ix, ry3, *bw, 24.0);
-        let hov = st.is_hovered(br);
-        d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if hov { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 9.8, if hov { t.text_bright } else { t.text_muted }, false, TextAlign::Center, true);
-        st.push_hit(br, act.clone());
-        st.push_tip(br, tip);
-        ix += *bw + 2.5;
+        bx += *bw + gap;
     }
 }
 
@@ -526,12 +514,13 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         12.0
     };
 
+    let body_top = if st.editor_toolbar_open { 86.0 } else { 52.0 };
     let pad_x = if st.focus_mode { ((area.w - 720.0) * 0.5).max(32.0) } else { 32.0 };
     let body_r = Rect::new(
         area.x + pad_x,
-        area.y + 52.0,
+        area.y + body_top,
         (area.w - pad_x * 2.0).max(160.0),
-        (area.h - 52.0 - bottom_pad).max(80.0),
+        (area.h - body_top - bottom_pad).max(80.0),
     );
     st.editor_rect = body_r;
 

@@ -174,9 +174,28 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
         st.push_tip(g_r, "Board & Graph");
     }
 
-    // Right side: optional single unified companion buddy + SMTC beat visualizer
+    // Right side: optional single unified companion buddy + SMTC beat visualizer + sidebar toggle
     st.spec_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     let mut right_edge = win_w - 110.0;
+
+    // Collapsible right inspector toggle button (available on Home and Write views).
+    if matches!(st.view, View::Write | View::Home) && !st.focus_mode {
+        let sp_r = Rect::new(right_edge - 28.0, 3.0, 26.0, 26.0);
+        let sp_on = st.cfg.show_side_panel;
+        let sp_hov = st.is_hovered(sp_r);
+        if sp_on || sp_hov {
+            d2d.fill_rounded(sp_r.x, sp_r.y, sp_r.w, sp_r.h, 2.0, if sp_hov { t.control_active } else { t.control_bg });
+        }
+        let sc = if sp_on { t.title_text } else { t.text_muted };
+        d2d.stroke_rounded(sp_r.x + 6.0, sp_r.y + 6.5, 14.0, 13.0, 1.5, sc, 1.2);
+        d2d.draw_line(sp_r.x + 15.0, sp_r.y + 6.5, sp_r.x + 15.0, sp_r.y + 19.5, sc, 1.2);
+        if sp_on {
+            d2d.fill_rect(sp_r.x + 15.5, sp_r.y + 7.5, 4.0, 11.0, sc.with_alpha(0.35));
+        }
+        st.push_hit(sp_r, HitAction::ToggleSidePanel);
+        st.push_tip(sp_r, if sp_on { "Hide side panel" } else { "Show side panel" });
+        right_edge = sp_r.x - 4.0;
+    }
     let playing = st.media.playing;
 
     if st.cfg.smtc_enabled && playing {
@@ -185,7 +204,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
         let pitch = 2.8_f32;
         let bw = 1.25_f32;
         let total_w = bars as f32 * pitch;
-        let sx = win_w - 114.0 - total_w;
+        let sx = right_edge - total_w - 4.0;
         right_edge = sx;
         let sr = Rect::new(sx, 3.0, total_w, 26.0);
         st.spec_rect = sr;
