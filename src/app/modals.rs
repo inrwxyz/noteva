@@ -384,7 +384,7 @@ pub(crate) fn submit_modal(ctx: &mut AppCtx) {
                 } else if !val.is_empty() {
                     c.title = val;
                 }
-                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
             }
         }
         ModalKind::NewGraphGroup => {
@@ -397,6 +397,20 @@ pub(crate) fn submit_modal(ctx: &mut AppCtx) {
                 ctx.st.cfg.save();
                 ctx.st.graph_filters_open = true;
                 ctx.st.show_toast("Color group added");
+            }
+        }
+        ModalKind::AddNoteToCanvas => {}
+        ModalKind::NewCanvas => {
+            let slug = crate::core::vault::slugify(&val);
+            if !slug.is_empty() {
+                ctx.st.canvas_name = slug.clone();
+                ctx.st.canvas = crate::core::canvas::CanvasDoc::load_named(&ctx.st.vault.root, &slug);
+                ctx.st.canvas_pan = (0.0, 0.0);
+                ctx.st.canvas_link_from = None;
+                ctx.st.canvas_drag_card = None;
+                ctx.st.canvas_resize_card = None;
+                let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &slug);
+                ctx.st.show_toast(format!("Switched to canvas \"{slug}\""));
             }
         }
     }

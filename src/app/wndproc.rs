@@ -94,7 +94,22 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if ctx.st.dragging_editor && ctx.st.editor_mode == EditorMode::Write && ctx.st.view == View::Write {
                 ctx.st.caret = hit_test_editor(&mut ctx.d2d, &ctx.st, x, y);
             }
-            if let Some((cid, gx, gy)) = ctx.st.canvas_drag_card {
+            if let Some((cid, dx, dy)) = ctx.st.canvas_resize_card {
+                let zoom = ctx.st.canvas_zoom.clamp(0.65, 1.6);
+                let (pan_x, pan_y) = ctx.st.canvas_pan;
+                let wx = (x - ctx.st.board_rect.x - pan_x) / zoom;
+                let wy = (y - ctx.st.board_rect.y - pan_y) / zoom;
+                if let Some(c) = ctx.st.canvas.card_mut(cid) {
+                    let mut nw = (wx + dx - c.x).clamp(130.0, 560.0);
+                    let mut nh = (wy + dy - c.y).clamp(72.0, 420.0);
+                    if ctx.st.canvas_snap {
+                        nw = ((nw / 14.0).round() * 14.0).clamp(130.0, 560.0);
+                        nh = ((nh / 14.0).round() * 14.0).clamp(72.0, 420.0);
+                    }
+                    c.w = nw;
+                    c.h = nh;
+                }
+            } else if let Some((cid, gx, gy)) = ctx.st.canvas_drag_card {
                 let zoom = ctx.st.canvas_zoom.clamp(0.65, 1.6);
                 let (pan_x, pan_y) = ctx.st.canvas_pan;
                 let mut wx = ((x - ctx.st.board_rect.x - pan_x) / zoom - gx).max(8.0);
@@ -262,13 +277,22 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     let (pan_x, pan_y) = ctx.st.canvas_pan;
                     let wx = (x - ctx.st.board_rect.x - pan_x) / zoom;
                     let wy = (y - ctx.st.board_rect.y - pan_y) / zoom;
+                    let hit_resize = ctx.st.canvas.cards.iter().rev().find(|c| {
+                        wx >= c.x + c.w - 16.0
+                            && wx <= c.x + c.w + 2.0
+                            && wy >= c.y + c.h - 16.0
+                            && wy <= c.y + c.h + 2.0
+                    }).map(|c| (c.id, (c.x + c.w) - wx, (c.y + c.h) - wy));
                     let hit_card = ctx.st.canvas.cards.iter().rev().find(|c| {
                         wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h
                     }).map(|c| (c.id, wx - c.x, wy - c.y));
-                    if let Some((cid, ox, oy)) = hit_card {
+                    if let Some((cid, dx, dy)) = hit_resize {
+                        ctx.st.canvas_resize_card = Some((cid, dx, dy));
+                        SetCapture(hwnd);
+                    } else if let Some((cid, ox, oy)) = hit_card {
                         if let Some(src) = ctx.st.canvas_link_from.take() {
                             if ctx.st.canvas.connect(src, cid, "") {
-                                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                                let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
                                 ctx.st.show_toast("Arrow connected");
                             }
                         } else {
@@ -321,6 +345,22 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         return LRESULT(0);
                     }
                 }
+                if ctx.st.view == View::Board && ctx.st.board_mode == BoardMode::Canvas && ctx.st.board_rect.contains(x, y) {
+                    let zoom = ctx.st.canvas_zoom.clamp(0.65, 1.6);
+                    let (pan_x, pan_y) = ctx.st.canvas_pan;
+                    let wx = (x - ctx.st.board_rect.x - pan_x) / zoom;
+                    let wy = (y - ctx.st.board_rect.y - pan_y) / zoom;
+                    let hit_id = ctx.st.canvas.cards.iter().rev().find(|c| {
+                        wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h
+                    }).map(|c| c.id);
+                    let kind = match hit_id {
+                        Some(cid) => ContextMenuKind::CanvasCard(cid),
+                        None => ContextMenuKind::CanvasEmpty,
+                    };
+                    ctx.st.ctx_menu = Some((x, y, kind));
+                    req_redraw(hwnd);
+                    return LRESULT(0);
+                }
                 if ctx.st.view == View::Write && ctx.st.editor_rect.contains(x, y) {
                     let mut spell_span = None;
                     let mut suggestions = Vec::new();
@@ -347,9 +387,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            if ctx.st.canvas_drag_card.is_some() {
+            if ctx.st.canvas_drag_card.is_some() || ctx.st.canvas_resize_card.is_some() {
                 ctx.st.canvas_drag_card = None;
-                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                ctx.st.canvas_resize_card = None;
+                let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
                 let _ = ReleaseCapture();
             }
             if ctx.st.canvas_pan_drag.is_some() {

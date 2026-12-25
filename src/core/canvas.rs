@@ -1,10 +1,13 @@
-//! Persistent spatial card-and-arrow canvas saved atomically to `vault/canvas.json`.
+//! Persistent spatial card-and-arrow canvases saved atomically in `vault/canvas.json`
+//! (default) and `vault/canvases/<slug>.json` (named boards).
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const CANVAS_FILE: &str = "canvas.json";
+const CANVASES_DIR: &str = "canvases";
+pub const DEFAULT_CANVAS_NAME: &str = "default";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CanvasCard {
@@ -16,6 +19,8 @@ pub struct CanvasCard {
     pub title: String,
     pub body: String,
     pub color_idx: usize,
+    #[serde(default)]
+    pub note_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,9 +48,41 @@ impl Default for CanvasDoc {
     }
 }
 
+fn canvas_file_path(vault_root: &Path, name: &str) -> PathBuf {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(DEFAULT_CANVAS_NAME) {
+        vault_root.join(CANVAS_FILE)
+    } else {
+        let slug = crate::core::vault::slugify(trimmed);
+        let safe = if slug.is_empty() { "board".to_string() } else { slug };
+        vault_root.join(CANVASES_DIR).join(format!("{safe}.json"))
+    }
+}
+
 impl CanvasDoc {
+    pub fn list_canvases(vault_root: &Path) -> Vec<String> {
+        let mut names = vec![DEFAULT_CANVAS_NAME.to_string()];
+        let dir = vault_root.join(CANVASES_DIR);
+        if let Ok(rd) = fs::read_dir(dir) {
+            let mut extra: Vec<String> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("json")).unwrap_or(false))
+                .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()))
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(DEFAULT_CANVAS_NAME))
+                .collect();
+            extra.sort();
+            names.extend(extra);
+        }
+        names
+    }
+
     pub fn load(vault_root: &Path) -> Self {
-        let p = vault_root.join(CANVAS_FILE);
+        Self::load_named(vault_root, DEFAULT_CANVAS_NAME)
+    }
+
+    pub fn load_named(vault_root: &Path, name: &str) -> Self {
+        let p = canvas_file_path(vault_root, name);
         fs::read_to_string(&p)
             .ok()
             .and_then(|s| serde_json::from_str::<CanvasDoc>(s.trim_start_matches('\u{feff}')).ok())
@@ -53,23 +90,56 @@ impl CanvasDoc {
     }
 
     pub fn save(&self, vault_root: &Path) -> Result<(), String> {
-        let p = vault_root.join(CANVAS_FILE);
+        self.save_named(vault_root, DEFAULT_CANVAS_NAME)
+    }
+
+    pub fn save_named(&self, vault_root: &Path, name: &str) -> Result<(), String> {
+        let p = canvas_file_path(vault_root, name);
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         crate::core::atomic::write_atomic(&p, json.as_bytes())
     }
 
     pub fn add_card(&mut self, x: f32, y: f32, title: &str, body: &str, color_idx: usize) -> u64 {
+        self.add_card_inner(x, y, title, body, color_idx, None)
+    }
+
+    pub fn add_note_card(
+        &mut self,
+        x: f32,
+        y: f32,
+        title: &str,
+        body: &str,
+        note_path: &str,
+        color_idx: usize,
+    ) -> u64 {
+        self.add_card_inner(x, y, title, body, color_idx, Some(note_path.to_string()))
+    }
+
+    fn add_card_inner(
+        &mut self,
+        x: f32,
+        y: f32,
+        title: &str,
+        body: &str,
+        color_idx: usize,
+        note_path: Option<String>,
+    ) -> u64 {
         let id = self.next_id.max(1);
         self.next_id = id + 1;
+        let h = if note_path.is_some() { 108.0 } else { 92.0 };
         self.cards.push(CanvasCard {
             id,
             x: x.max(12.0),
             y: y.max(12.0),
-            w: 184.0,
-            h: 92.0,
+            w: 196.0,
+            h,
             title: title.to_string(),
             body: body.to_string(),
             color_idx,
+            note_path,
         });
         id
     }
@@ -121,16 +191,27 @@ mod tests {
 
         let mut doc = CanvasDoc::default();
         let a = doc.add_card(24.0, 32.0, "Idea", "Outline core architecture", 0);
-        let b = doc.add_card(260.0, 96.0, "Draft", "Write first section", 3);
+        let b = doc.add_note_card(260.0, 96.0, "Spec", "Linked note preview", "documents/spec.md", 3);
         assert!(doc.connect(a, b, "next"));
         assert!(!doc.connect(a, b, "dup"));
         assert!(!doc.connect(a, a, "self"));
         doc.save(&dir).unwrap();
+        doc.save_named(&dir, "Story Arc").unwrap();
 
         let loaded = CanvasDoc::load(&dir);
         assert_eq!(loaded.cards.len(), 2);
+        assert_eq!(loaded.cards[1].note_path.as_deref(), Some("documents/spec.md"));
         assert_eq!(loaded.edges.len(), 1);
         assert_eq!(loaded.edges[0].label, "next");
+
+        let names = CanvasDoc::list_canvases(&dir);
+        assert_eq!(names, vec!["default".to_string(), "story-arc".to_string()]);
+        assert_eq!(CanvasDoc::load_named(&dir, "story-arc").cards.len(), 2);
+
+        // Legacy canvas JSON without `note_path` must still deserialize cleanly.
+        let legacy = r#"{"next_id":2,"cards":[{"id":1,"x":12,"y":12,"w":184,"h":92,"title":"Old","body":"","color_idx":0}],"edges":[]}"#;
+        let parsed: CanvasDoc = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.cards[0].note_path, None);
 
         let mut edited = loaded;
         edited.delete_card(a);

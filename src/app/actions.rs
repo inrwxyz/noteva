@@ -510,11 +510,103 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         }
         HitAction::CanvasAddCard => {
             let n = ctx.st.canvas.cards.len();
-            let x = 28.0 + ((n % 3) as f32) * 212.0;
-            let y = 28.0 + ((n / 3) as f32) * 124.0;
+            let x = 28.0 + ((n % 3) as f32) * 224.0;
+            let y = 28.0 + ((n / 3) as f32) * 132.0;
             let id = ctx.st.canvas.add_card(x, y, &format!("Card {}", n + 1), "Click title to edit", n % 6);
-            let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
             ctx.st.show_toast(format!("Added card #{id}"));
+        }
+        HitAction::CanvasPromptAddNote => open_modal(ctx, ModalKind::AddNoteToCanvas, ""),
+        HitAction::CanvasAddNote(p) | HitAction::AddNoteToCanvasAction(p) => {
+            let note_title = ctx
+                .st
+                .vault
+                .notes
+                .iter()
+                .find(|n| n.path == p)
+                .map(|n| n.title.clone())
+                .unwrap_or_else(|| {
+                    p.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Note")
+                        .to_string()
+                });
+            let raw = ctx
+                .st
+                .vault
+                .read_note_with_keys(&p, &ctx.st.book_keys)
+                .unwrap_or_default();
+            let (_, body, _) = crate::core::markdown::parse_frontmatter(&raw);
+            let preview: String = body
+                .lines()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("```"))
+                .unwrap_or("Linked Markdown note")
+                .chars()
+                .take(92)
+                .collect();
+            let path_s = p.to_string_lossy().into_owned();
+            if ctx.st.canvas.cards.iter().any(|c| c.note_path.as_deref() == Some(path_s.as_str())) {
+                ctx.st.show_toast("Note is already pinned on this canvas");
+            } else {
+                let n = ctx.st.canvas.cards.len();
+                let x = 28.0 + ((n % 3) as f32) * 224.0;
+                let y = 28.0 + ((n / 3) as f32) * 132.0;
+                ctx.st.canvas.add_note_card(x, y, &note_title, &preview, &path_s, (n + 3) % 6);
+                let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
+                ctx.st.show_toast("Pinned note to Canvas");
+            }
+            ctx.st.modal = None;
+            ctx.st.modal_text.clear();
+            ctx.st.focus_mode = false;
+            ctx.st.view = View::Board;
+            ctx.st.board_mode = BoardMode::Canvas;
+        }
+        HitAction::CanvasCreateNoteFromCard(id) => {
+            let Some((title, body)) = ctx
+                .st
+                .canvas
+                .cards
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| (c.title.clone(), c.body.clone()))
+            else {
+                return;
+            };
+            match ctx.st.vault.create_typed_note(NoteKind::Document, &title, false) {
+                Ok(new_p) => {
+                    let md = if body.trim().is_empty() {
+                        format!("# {title}\n\n")
+                    } else {
+                        format!("# {title}\n\n{body}\n")
+                    };
+                    let _ = ctx.st.vault.save_note_with_keys(&new_p, &md, &ctx.st.book_keys);
+                    ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                    if let Some(c) = ctx.st.canvas.card_mut(id) {
+                        c.note_path = Some(new_p.to_string_lossy().into_owned());
+                    }
+                    let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
+                    ctx.st.sync_dirty = true;
+                    ctx.st.show_toast("Created .md note from card");
+                }
+                Err(e) => ctx.st.show_toast(e),
+            }
+        }
+        HitAction::CanvasOpenCardNote(p) => {
+            if p.is_file() {
+                open_note(ctx, p);
+            } else {
+                ctx.st.show_toast("Linked file not found");
+            }
+        }
+        HitAction::CanvasPromptNew => open_modal(ctx, ModalKind::NewCanvas, ""),
+        HitAction::CanvasSelectNamed(name) => {
+            ctx.st.canvas_name = name.clone();
+            ctx.st.canvas = crate::core::canvas::CanvasDoc::load_named(&ctx.st.vault.root, &name);
+            ctx.st.canvas_pan = (0.0, 0.0);
+            ctx.st.canvas_link_from = None;
+            ctx.st.canvas_drag_card = None;
+            ctx.st.canvas_resize_card = None;
         }
         HitAction::CanvasStartLink(id) => {
             if ctx.st.canvas_link_from == Some(id) {
@@ -527,7 +619,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::CanvasEditCard(id) => {
             if let Some(src) = ctx.st.canvas_link_from.take() {
                 if ctx.st.canvas.connect(src, id, "") {
-                    let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                    let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
                     ctx.st.show_toast("Arrow connected");
                 }
             } else if let Some(c) = ctx.st.canvas.cards.iter().find(|c| c.id == id) {
@@ -542,7 +634,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::CanvasCycleColor(id) => {
             if let Some(c) = ctx.st.canvas.card_mut(id) {
                 c.color_idx = (c.color_idx + 1) % 6;
-                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
             }
         }
         HitAction::CanvasDeleteCard(id) => {
@@ -550,12 +642,12 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.canvas_link_from = None;
             }
             ctx.st.canvas.delete_card(id);
-            let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
         }
         HitAction::CanvasClear => {
             ctx.st.canvas_link_from = None;
             ctx.st.canvas.clear();
-            let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            let _ = ctx.st.canvas.save_named(&ctx.st.vault.root, &ctx.st.canvas_name);
             ctx.st.show_toast("Canvas cleared");
         }
         HitAction::OpenCanvas => {
@@ -750,9 +842,11 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.vault = Vault::open(dir.clone());
                 ctx.st.vault.auto_detect_external = ctx.st.cfg.auto_detect_external_md;
                 ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
+                ctx.st.canvas_name = crate::core::canvas::DEFAULT_CANVAS_NAME.to_string();
                 ctx.st.canvas = crate::core::canvas::CanvasDoc::load(&ctx.st.vault.root);
                 ctx.st.canvas_link_from = None;
                 ctx.st.canvas_drag_card = None;
+                ctx.st.canvas_resize_card = None;
                 preload_covers(&ctx.d2d, &mut ctx.st);
                 if let Some(first) = ctx.st.vault.notes.first().cloned() {
                     open_note(ctx, first.path);

@@ -724,30 +724,62 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
 fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambient: bool) {
     let t = st.theme.clone();
     let r2y = area.y + 48.0;
-    let add_r = Rect::new(area.x + pad, r2y, 74.0, 24.0);
+    let mut lx = area.x + pad;
+    let add_r = Rect::new(lx, r2y, 64.0, 24.0);
     let ahov = st.is_hovered(add_r);
     d2d.fill_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, if ahov { t.control_active } else { t.control_bg });
     d2d.stroke_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, if ahov { t.border_focus } else { t.divider }, 1.0);
-    d2d.draw_ui_text("+ Card", add_r.x, add_r.y, add_r.w, add_r.h, 10.6, t.text_bright, true, TextAlign::Center, true);
+    d2d.draw_ui_text("+ Card", add_r.x, add_r.y, add_r.w, add_r.h, 10.4, t.text_bright, true, TextAlign::Center, true);
     st.push_hit(add_r, HitAction::CanvasAddCard);
+    lx += add_r.w + 6.0;
 
-    let hint = if st.canvas_link_from.is_some() {
-        "Click a target card to connect arrow · Esc to cancel"
-    } else {
-        "Drag cards to arrange · click • to link · click title to edit"
-    };
-    d2d.draw_ui_text(
-        hint,
-        add_r.x + add_r.w + 12.0,
-        r2y,
-        (area.w - pad * 2.0 - 150.0).max(120.0),
-        24.0,
-        10.4,
-        if st.canvas_link_from.is_some() { t.settings_accent } else { t.text_dim },
-        false,
-        TextAlign::Left,
-        true,
-    );
+    let note_r = Rect::new(lx, r2y, 66.0, 24.0);
+    let nhov = st.is_hovered(note_r);
+    d2d.fill_rounded(note_r.x, note_r.y, note_r.w, note_r.h, 2.0, if nhov { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(note_r.x, note_r.y, note_r.w, note_r.h, 2.0, if nhov { t.settings_accent } else { t.divider }, 1.0);
+    d2d.draw_ui_text("+ Note", note_r.x, note_r.y, note_r.w, note_r.h, 10.4, t.settings_accent, true, TextAlign::Center, true);
+    st.push_hit(note_r, HitAction::CanvasPromptAddNote);
+    st.push_tip(note_r, "Pin an existing Markdown note onto this canvas");
+    lx += note_r.w + 10.0;
+
+    d2d.draw_line(lx, r2y + 4.0, lx, r2y + 20.0, t.divider, 1.0);
+    lx += 10.0;
+
+    // Named canvas board switcher (default + vault/canvases/*.json)
+    let board_names = crate::core::canvas::CanvasDoc::list_canvases(&st.vault.root);
+    for bname in board_names.iter().take(4) {
+        let bw = (bname.chars().count() as f32 * 6.4 + 18.0).clamp(52.0, 108.0);
+        let br = Rect::new(lx, r2y, bw, 24.0);
+        let act = st.canvas_name.eq_ignore_ascii_case(bname);
+        d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if act { t.control_active } else { t.control_bg });
+        if act {
+            d2d.stroke_rounded(br.x, br.y, br.w, br.h, 2.0, t.border_focus, 1.0);
+        }
+        d2d.draw_ui_text(bname, br.x + 4.0, br.y, br.w - 8.0, br.h, 10.0, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Center, true);
+        st.push_hit(br, HitAction::CanvasSelectNamed(bname.clone()));
+        lx += bw + 4.0;
+    }
+    let new_b = Rect::new(lx, r2y, 48.0, 24.0);
+    d2d.fill_rounded(new_b.x, new_b.y, new_b.w, new_b.h, 2.0, if st.is_hovered(new_b) { t.control_active } else { t.control_bg });
+    d2d.draw_ui_text("+ New", new_b.x, new_b.y, new_b.w, new_b.h, 9.8, t.text_muted, false, TextAlign::Center, true);
+    st.push_hit(new_b, HitAction::CanvasPromptNew);
+    st.push_tip(new_b, "Create a new named canvas board");
+    lx += 56.0;
+
+    if st.canvas_link_from.is_some() {
+        d2d.draw_ui_text(
+            "Click a target card to connect · Esc cancels",
+            lx,
+            r2y,
+            (area.x + area.w - pad - 188.0 - lx).max(60.0),
+            24.0,
+            10.0,
+            t.settings_accent,
+            false,
+            TextAlign::Left,
+            true,
+        );
+    }
 
     let mut rx_r2 = area.x + area.w - pad;
     let can_clear = !st.canvas.cards.is_empty();
@@ -815,18 +847,35 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
     }
 
     if st.canvas.cards.is_empty() {
+        let ew = 372.0;
+        let eh = 136.0;
+        let ex = canvas.x + (canvas.w - ew) * 0.5;
+        let ey = canvas.y + (canvas.h - eh) * 0.5;
+        d2d.fill_rounded(ex, ey, ew, eh, 6.0, t.card_bg());
+        d2d.stroke_rounded(ex, ey, ew, eh, 6.0, t.divider, 1.0);
+        d2d.draw_text("Spatial Canvas", ex, ey + 20.0, ew, 24.0, 14.5, t.title_text, true, TextAlign::Center, true);
         d2d.draw_ui_text(
-            "Click + Card to build connected spatial diagrams (saved automatically in canvas.json).",
-            canvas.x,
-            canvas.y,
-            canvas.w,
-            canvas.h,
-            11.8,
-            t.text_dim,
+            "Pin existing Markdown notes or arrange freeform cards with arrows.",
+            ex + 20.0,
+            ey + 48.0,
+            ew - 40.0,
+            20.0,
+            10.6,
+            t.text_muted,
             false,
             TextAlign::Center,
             true,
         );
+        let b1 = Rect::new(ex + 24.0, ey + 82.0, 168.0, 30.0);
+        let b2 = Rect::new(ex + 204.0, ey + 82.0, 144.0, 30.0);
+        d2d.fill_rounded(b1.x, b1.y, b1.w, b1.h, 3.0, if st.is_hovered(b1) { t.control_active } else { t.control_bg });
+        d2d.stroke_rounded(b1.x, b1.y, b1.w, b1.h, 3.0, t.settings_accent, 1.0);
+        d2d.draw_ui_text("+ Add Note from Vault", b1.x, b1.y, b1.w, b1.h, 10.6, t.text_bright, true, TextAlign::Center, true);
+        d2d.fill_rounded(b2.x, b2.y, b2.w, b2.h, 3.0, if st.is_hovered(b2) { t.control_active } else { t.control_bg });
+        d2d.stroke_rounded(b2.x, b2.y, b2.w, b2.h, 3.0, t.divider, 1.0);
+        d2d.draw_ui_text("+ New Text Card", b2.x, b2.y, b2.w, b2.h, 10.6, t.text_muted, false, TextAlign::Center, true);
+        st.push_hit(b1, HitAction::CanvasPromptAddNote);
+        st.push_hit(b2, HitAction::CanvasAddCard);
     }
 
     // Draw orthogonal stepped connectors beneath cards.
@@ -887,11 +936,34 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
             if is_src { 1.5 } else { 1.0 },
         );
 
-        let title_r = Rect::new(cr.x + 10.0 * zoom, cr.y + 10.0 * zoom, (cr.w - 58.0 * zoom).max(20.0), 20.0 * zoom);
+        let has_note = c.note_path.is_some();
+        let title_r = Rect::new(cr.x + 10.0 * zoom, cr.y + 10.0 * zoom, (cr.w - (if has_note { 84.0 } else { 58.0 }) * zoom).max(20.0), 20.0 * zoom);
         d2d.draw_text(&c.title, title_r.x, title_r.y, title_r.w, title_r.h, (12.0 * zoom).clamp(9.0, 16.0), t.title_text, true, TextAlign::Left, true);
+        let body_bot_pad = if has_note { 28.0 } else { 14.0 };
         if !c.body.trim().is_empty() {
-            d2d.draw_ui_text(&c.body, cr.x + 10.0 * zoom, cr.y + 34.0 * zoom, (cr.w - 26.0 * zoom).max(20.0), (cr.h - 44.0 * zoom).max(12.0), (10.2 * zoom).clamp(8.0, 14.0), t.text_muted, false, TextAlign::Left, false);
+            d2d.draw_ui_text(&c.body, cr.x + 10.0 * zoom, cr.y + 34.0 * zoom, (cr.w - 26.0 * zoom).max(20.0), (cr.h - (34.0 + body_bot_pad) * zoom).max(12.0), (10.2 * zoom).clamp(8.0, 14.0), t.text_muted, false, TextAlign::Left, false);
         }
+
+        if let Some(ref np) = c.note_path {
+            let md_r = Rect::new(cr.x + cr.w - 72.0 * zoom, cr.y + 10.0 * zoom, 26.0 * zoom, 15.0 * zoom);
+            d2d.fill_rounded(md_r.x, md_r.y, md_r.w, md_r.h, 3.0, t.settings_accent.with_alpha(0.18));
+            d2d.stroke_rounded(md_r.x, md_r.y, md_r.w, md_r.h, 3.0, t.settings_accent.with_alpha(0.5), 1.0);
+            d2d.draw_ui_text("MD", md_r.x, md_r.y, md_r.w, md_r.h, (8.2 * zoom).clamp(7.0, 10.0), t.settings_accent, true, TextAlign::Center, true);
+
+            let open_r = Rect::new(cr.x + 10.0 * zoom, cr.y + cr.h - 24.0 * zoom, 48.0 * zoom, 17.0 * zoom);
+            let ohov = st.is_hovered(open_r);
+            d2d.fill_rounded(open_r.x, open_r.y, open_r.w, open_r.h, 2.0, if ohov { t.control_active } else { t.control_bg });
+            d2d.stroke_rounded(open_r.x, open_r.y, open_r.w, open_r.h, 2.0, if ohov { t.settings_accent } else { t.divider }, 1.0);
+            d2d.draw_ui_text("Open", open_r.x, open_r.y, open_r.w, open_r.h, (9.0 * zoom).clamp(7.5, 11.0), t.text_bright, false, TextAlign::Center, true);
+            st.push_hit(open_r, HitAction::CanvasOpenCardNote(std::path::PathBuf::from(np)));
+            st.push_tip(open_r, "Open linked Markdown note");
+        }
+
+        // Bottom-right resize grip indicator
+        let gx = cr.x + cr.w - 4.0;
+        let gy = cr.y + cr.h - 4.0;
+        d2d.draw_line(gx - 6.0, gy, gx, gy - 6.0, t.text_dim.with_alpha(0.55), 1.0);
+        d2d.draw_line(gx - 2.5, gy, gx, gy - 2.5, t.text_dim.with_alpha(0.55), 1.0);
 
         // Color dot, Delete X
         let col_r = Rect::new(cr.x + cr.w - 42.0 * zoom, cr.y + 12.0 * zoom, 14.0 * zoom, 14.0 * zoom);

@@ -155,6 +155,8 @@ pub enum ModalKind {
     LinkNoteFromGraph(PathBuf),
     EditCanvasCard(u64),
     NewGraphGroup,
+    AddNoteToCanvas,
+    NewCanvas,
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +169,8 @@ pub enum ContextMenuKind {
     Book(String),
     Note(PathBuf),
     ActiveNote,
+    CanvasCard(u64),
+    CanvasEmpty,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +279,13 @@ pub enum HitAction {
     SetGraphScope(GraphScope),
     PromptLinkNote(PathBuf),
     CanvasAddCard,
+    CanvasPromptAddNote,
+    CanvasAddNote(PathBuf),
+    CanvasCreateNoteFromCard(u64),
+    CanvasOpenCardNote(PathBuf),
+    CanvasPromptNew,
+    CanvasSelectNamed(String),
+    AddNoteToCanvasAction(PathBuf),
     CanvasStartLink(u64),
     CanvasEditCard(u64),
     CanvasCycleColor(u64),
@@ -437,7 +448,9 @@ pub struct AppState {
     pub board_drag_start: (f32, f32),
     pub board_rect: Rect,
     pub canvas: crate::core::canvas::CanvasDoc,
+    pub canvas_name: String,
     pub canvas_drag_card: Option<(u64, f32, f32)>,
+    pub canvas_resize_card: Option<(u64, f32, f32)>,
     pub canvas_link_from: Option<u64>,
     pub canvas_pan: (f32, f32),
     pub canvas_zoom: f32,

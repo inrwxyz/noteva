@@ -79,7 +79,10 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
 
     let is_picker = matches!(
         kind,
-        ModalKind::AddDocToBook(_) | ModalKind::PickDocsForBook(_) | ModalKind::QuickOpen
+        ModalKind::AddDocToBook(_)
+            | ModalKind::PickDocsForBook(_)
+            | ModalKind::QuickOpen
+            | ModalKind::AddNoteToCanvas
     );
     let is_confirm = matches!(kind, ModalKind::ConfirmDeleteBook(_, _) | ModalKind::ConfirmDeleteNote(_, _));
 
@@ -117,6 +120,14 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
                 .take(9)
                 .map(|n| (n.title.clone(), n.book_title.clone(), HitAction::OpenNote(n.path.clone())))
                 .collect(),
+            ModalKind::AddNoteToCanvas => st
+                .vault
+                .notes
+                .iter()
+                .filter(|n| q.is_empty() || n.title.to_ascii_lowercase().contains(&q) || n.stem.to_ascii_lowercase().contains(&q))
+                .take(9)
+                .map(|n| (n.title.clone(), n.book_title.clone(), HitAction::CanvasAddNote(n.path.clone())))
+                .collect(),
             _ => Vec::new(),
         };
         let list_h = (rows.len().max(1) as f32) * 30.0;
@@ -132,6 +143,7 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             ModalKind::AddDocToBook(_) => ("Add Document to Book", "Click a book below, or type a new book title and click + Create Book."),
             ModalKind::PickDocsForBook(_) => ("Add Existing Documents", "Click a document to bundle it sequentially (original stays intact)."),
             ModalKind::QuickOpen => ("Quick Open", "Search any note, book chapter, script, or document."),
+            ModalKind::AddNoteToCanvas => ("Add Note to Canvas", "Pick a Markdown note to pin as a linked card on this canvas."),
             _ => ("", ""),
         };
         d2d.draw_ui_text(title, mx + 20.0, my + 14.0, mw - 40.0, 22.0, 13.0, t.title_text, true, TextAlign::Left, true);
@@ -236,6 +248,7 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
         ModalKind::LinkNoteFromGraph(_) => ("Connect Note", "Type target note title or filename stem to add [[link]].", false),
         ModalKind::EditCanvasCard(_) => ("Edit Canvas Card", "Use \"Title | Short description\" to update both.", false),
         ModalKind::NewGraphGroup => ("New Color Group", "Filter by tag:name, path:folder, or title keyword.", false),
+        ModalKind::NewCanvas => ("New Canvas", "Creates a named spatial board in canvases/.", false),
         _ => ("", "", false),
     };
     d2d.draw_ui_text(title, mx + 20.0, my + 14.0, mw - 40.0, 22.0, 13.0, t.title_text, true, TextAlign::Left, true);
@@ -433,6 +446,7 @@ pub(crate) fn draw_context_menu(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32
             if !is_chapter && !is_external {
                 v.push(("Add to Book...".into(), HitAction::PromptAddDocToBook(path.clone())));
             }
+            v.push(("Add to Canvas".into(), HitAction::AddNoteToCanvasAction(path.clone())));
             if !is_external {
                 v.push(("Delete Note...".into(), HitAction::PromptDeleteNote(path, title)));
             }
@@ -452,6 +466,7 @@ pub(crate) fn draw_context_menu(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32
             if entry.kind != NoteKind::BookChapter && !entry.external {
                 v.push(("Add to Book...".into(), HitAction::PromptAddDocToBook(path.clone())));
             }
+            v.push(("Add to Canvas".into(), HitAction::AddNoteToCanvasAction(path.clone())));
             v.push(("Copy File Path".into(), HitAction::CopyActiveNotePath));
             v.push(("Show in Folder".into(), HitAction::ShowActiveNoteInFolder));
             v.push(("Rename Note...".into(), HitAction::PromptRenameNote(path.clone())));
@@ -460,6 +475,29 @@ pub(crate) fn draw_context_menu(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32
             }
             v
         }
+        ContextMenuKind::CanvasCard(id) => {
+            let linked = st
+                .canvas
+                .cards
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.note_path.clone());
+            let mut v = vec![("Edit Card...".into(), HitAction::CanvasEditCard(id))];
+            if let Some(np) = linked {
+                v.push(("Open Linked Note".into(), HitAction::CanvasOpenCardNote(PathBuf::from(np))));
+            } else {
+                v.push(("Create .md from Card".into(), HitAction::CanvasCreateNoteFromCard(id)));
+            }
+            v.push(("Link Arrow...".into(), HitAction::CanvasStartLink(id)));
+            v.push(("Cycle Color".into(), HitAction::CanvasCycleColor(id)));
+            v.push(("Delete Card".into(), HitAction::CanvasDeleteCard(id)));
+            v
+        }
+        ContextMenuKind::CanvasEmpty => vec![
+            ("+ Add Note from Vault".into(), HitAction::CanvasPromptAddNote),
+            ("+ New Text Card".into(), HitAction::CanvasAddCard),
+            ("+ New Canvas...".into(), HitAction::CanvasPromptNew),
+        ],
     };
     let mw = 212.0;
     let row_h = 25.0;

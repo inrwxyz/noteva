@@ -1483,14 +1483,90 @@ fn draw_live_inline_block(d2d: &mut D2d, st: &mut AppState, start_line: usize, e
     let slice_text = raw_lines[start_line..=last].join("\n");
     let display = if slice_text.is_empty() { " " } else { slice_text.as_str() };
     let wide: Vec<u16> = display.encode_utf16().collect();
-    let Some(layout) = d2d.create_layout(&wide, (w - 20.0).max(40.0), 1_600.0, size, false, false) else {
-        return size * 1.4;
+    let first_trim = raw_lines[start_line].trim_start();
+    let is_fenced = first_trim.starts_with("```") || first_trim.starts_with("~~~");
+    let fence_lang = if is_fenced {
+        first_trim
+            .trim_start_matches('`')
+            .trim_start_matches('~')
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    } else {
+        String::new()
+    };
+
+    let layout = if is_fenced {
+        let code_sz = (size - 1.5).max(11.0);
+        let Some(fmt) = d2d.format_with_family("Cascadia Mono", code_sz, false, false, false, TextAlign::Left, false) else {
+            return size * 1.4;
+        };
+        let Ok(lo) = (unsafe { d2d.dwrite.CreateTextLayout(&wide, &fmt, (w - 20.0).max(40.0), 1_600.0) }) else {
+            return size * 1.4;
+        };
+        // Apply subtle monospace syntax tinting inside active fenced code and Mermaid blocks.
+        let mut pos16 = 0u32;
+        for (li, raw_l) in raw_lines[start_line..=last].iter().enumerate() {
+            let line_len16 = raw_l.encode_utf16().count() as u32;
+            let tr = raw_l.trim();
+            if li == 0 || tr.starts_with("```") || tr.starts_with("~~~") {
+                unsafe {
+                    if let Ok(br) = d2d.rt.CreateSolidColorBrush(&t.text_dim.d2d(), None) {
+                        let _ = lo.SetDrawingEffect(&br, DWRITE_TEXT_RANGE { startPosition: pos16, length: line_len16 });
+                    }
+                }
+            } else if fence_lang == "mermaid" {
+                let col = if tr.starts_with("%%") {
+                    t.text_dim
+                } else if tr.starts_with("graph ") || tr.starts_with("flowchart ") || tr.starts_with("subgraph ") || tr == "end" {
+                    t.inline_color("purple")
+                } else if tr.contains("-->") || tr.contains("->") || tr.contains("|") {
+                    t.settings_accent
+                } else {
+                    t.text_bright
+                };
+                unsafe {
+                    if let Ok(br) = d2d.rt.CreateSolidColorBrush(&col.d2d(), None) {
+                        let _ = lo.SetDrawingEffect(&br, DWRITE_TEXT_RANGE { startPosition: pos16, length: line_len16 });
+                    }
+                }
+            } else {
+                let mut cur16 = pos16;
+                for (seg, kind) in tokenize_code_line(raw_l, &fence_lang) {
+                    let seg16 = seg.encode_utf16().count() as u32;
+                    let col = match kind {
+                        CodeTokenKind::Keyword => t.inline_color("purple"),
+                        CodeTokenKind::StringLit => t.inline_color("green"),
+                        CodeTokenKind::Comment => t.text_dim,
+                        CodeTokenKind::Number => t.inline_color("amber"),
+                        CodeTokenKind::TypeName => t.inline_color("blue"),
+                        CodeTokenKind::Plain => t.text_bright,
+                    };
+                    if seg16 > 0 {
+                        unsafe {
+                            if let Ok(br) = d2d.rt.CreateSolidColorBrush(&col.d2d(), None) {
+                                let _ = lo.SetDrawingEffect(&br, DWRITE_TEXT_RANGE { startPosition: cur16, length: seg16 });
+                            }
+                        }
+                    }
+                    cur16 += seg16;
+                }
+            }
+            pos16 += line_len16 + 1;
+        }
+        lo
+    } else {
+        let Some(lo) = d2d.create_layout(&wide, (w - 20.0).max(40.0), 1_600.0, size, false, false) else {
+            return size * 1.4;
+        };
+        lo
     };
     let mut lm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
     let _ = unsafe { layout.GetMetrics(&mut lm) };
     let h = (lm.height + 12.0).max(size * 1.65);
 
-    d2d.fill_rounded(x - 4.0, y - 2.0, w + 8.0, h, 3.0, t.card_bg());
+    d2d.fill_rounded(x - 4.0, y - 2.0, w + 8.0, h, 3.0, if is_fenced { t.code_bg() } else { t.card_bg() });
     d2d.fill_rect(x - 4.0, y - 2.0, 2.5, h, t.settings_accent);
     d2d.stroke_rounded(x - 4.0, y - 2.0, w + 8.0, h, 3.0, t.border_focus.with_alpha(0.55), 1.0);
     d2d.draw_layout(&layout, x + 6.0, y + 4.0, t.text_bright);

@@ -130,7 +130,9 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         board_drag_start: (0.0, 0.0),
         board_rect: Rect::new(0.0, 0.0, 400.0, 300.0),
         canvas: noteva::core::canvas::CanvasDoc::default(),
+        canvas_name: noteva::core::canvas::DEFAULT_CANVAS_NAME.to_string(),
         canvas_drag_card: None,
+        canvas_resize_card: None,
         canvas_link_from: None,
         canvas_pan: (0.0, 0.0),
         canvas_zoom: 1.0,
@@ -537,6 +539,18 @@ fn main() {
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::GraphAdjLinkDist(_))));
     st.cfg.graph_groups.clear();
 
+    // 17. Canvas bidirectional file workflow (linked MD card + text card + named switcher).
+    st.view = View::Board;
+    st.board_mode = BoardMode::Canvas;
+    st.canvas = noteva::core::canvas::CanvasDoc::default();
+    let n1 = st.canvas.add_note_card(48.0, 56.0, "System Overview", "Offline architecture & core spec", &rich_doc.to_string_lossy(), 3);
+    let n2 = st.canvas.add_card(320.0, 64.0, "Scratch Idea", "Right-click to create .md file", 0);
+    st.canvas.connect(n1, n2, "draft");
+    snap("17_canvas_note_cards", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasPromptAddNote)));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasOpenCardNote(_))));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasPromptNew)));
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -598,6 +612,7 @@ fn name_to_static(s: &str) -> &'static str {
         "14_board_graph_filters" => "14_board_graph_filters",
         "15_color_picker" => "15_color_picker",
         "16_graph_local_groups" => "16_graph_local_groups",
+        "17_canvas_note_cards" => "17_canvas_note_cards",
         _ => "scene",
     }
 }
