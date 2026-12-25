@@ -1,6 +1,6 @@
 #define MyAppName "Noteva"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.2"
+  #define MyAppVersion "1.1.0"
 #endif
 #define MyAppExeName "noteva.exe"
 

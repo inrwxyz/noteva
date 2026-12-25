@@ -37,7 +37,7 @@ jobs:
           $ver = '${{ github.ref_name }}'.TrimStart('v')
           if ([string]::IsNullOrWhiteSpace($ver)) {
             $cargo = Get-Content Cargo.toml -Raw
-            if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.0.1' }
+            if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.1.0' }
           }
 
           if (Test-Path dist) { Remove-Item -Recurse -Force dist }
@@ -77,14 +77,15 @@ jobs:
           ### Downloads
           - **Windows Installer:** `Noteva-__VER__-Setup.exe` (native Rust, Win32, Direct2D, and DirectWrite)
 
-          ### Changes
-          - Added atomic temp-file-and-rename writes (`src/core/atomic.rs`) and `.prev.noteva` rolling backup preservation for encrypted vault archives.
-          - Updated `encrypt_book` and `remove_book_encryption` to commit `meta.json` atomically before deleting source files.
-          - Updated `rekey_all_encrypted_books` to stage temp blobs, retain rollback backups until `meta.json` commits, and clean up afterwards.
-          - Fixed `open_note` so read errors leave the current note untouched instead of loading an empty editable buffer.
-          - Prevented silent unencrypted Drive auto-backups on exit when locked, labeled manual plain copies `Copy Plain`, and waited properly for `SyncEvent::Done` on close (`20s`).
-          - Rejected unreadable files during encrypted backup collection instead of skipping them silently.
-          - Split `src/main.rs` into focused feature modules under `src/app/` and added the GPL-3.0 `LICENSE`.
+          ### Highlights
+          - **Rich Markdown & Live Preview:** YAML properties cards with capsule tag pills, callouts, aligned tables, syntax-highlighted fenced code blocks, Mermaid diagrams (subgraphs, `LR` layouts, edge labels), interactive task checkboxes, nested-safe inline `{color:...}` tags with an 8-color picker, and inline Live Preview editing with `Cascadia Mono` syntax tinting.
+          - **Editor Toolbar & Note Actions:** Collapsible inline formatting strip, `Write / Live / Read` selector, `⋮` note menu (`Open Local Graph`, `Backlinks`, `Outgoing Links`, `Outline`, `Add to Book...`, `Add to Canvas`, `Copy File Path`, `Show in Folder`, `Rename`, `Delete`), smart autocomplete (`/`, `#`, `[[`, `![[`), and side-panel `Info | Links | Outline` tabs.
+          - **Interactive Graph:** `Local`, `Book`, and `All` scopes with deterministic force-relaxed layout, clean wikilink parsing (skips frontmatter, fenced blocks, and inline code), custom query color groups (`tag:`, `path:`, keywords), `Forces -> Link Dist`, link arrows, orphan toggle, and node sizing.
+          - **Spatial Canvas:** Persistent card-and-arrow boards (`canvas.json` and named `canvases/<slug>.json`), bidirectional Markdown file linking (`+ Note`, `MD` badge, `Open`, `Create .md from Card`), corner resize grips, pan/zoom/grid-snap, right-click menus, and a guided empty state.
+          - **Books, Folders & Chat Mode:** Non-destructive document bundling into books, multi-select bundle creation, linked external Markdown folders with duplicate protection, clean `.noteva-done.json` Draft/Done sidecar state, offline Chat Mode with companion states, deeper Graphite matte theme, and color emoji support.
+          - **Quality & Testing:** Added core integration harness (`tests/core_harness.rs`) and headless Direct2D Golden UI Harness (17 verified baselines).
+
+          *Note: Privacy-first optional local LLM support is planned for a future update.*
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
           $existing = gh release view $tag --json tagName 2>$null
