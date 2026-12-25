@@ -214,6 +214,9 @@ pub enum HitAction {
     OpenNoteMenu(PathBuf, f32, f32),
 
     SetEditorMode(EditorMode),
+    SetLivePreview(bool),
+    ToggleLivePreview,
+    JumpEditorToLine(usize),
     ToggleEditorToolbar,
     ToggleModeMenu,
     ToggleTaskCheckbox(usize),

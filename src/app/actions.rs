@@ -235,12 +235,47 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.flow.active = false;
             ctx.st.flow.clear_runtime();
             ctx.st.editor_mode = m;
+            if m == EditorMode::Write {
+                ctx.st.cfg.live_preview_edit = false;
+                ctx.st.cfg.save();
+            }
             ctx.st.editor_toolbar_open = false;
             ctx.st.mode_menu_open = false;
             ctx.st.editor_scroll = 0.0;
             if m == EditorMode::Write {
                 ctx.st.input_focus = InputFocus::Editor;
             }
+        }
+        HitAction::SetLivePreview(on) => {
+            flush_pending_flow(ctx);
+            ctx.st.flow.active = false;
+            ctx.st.flow.clear_runtime();
+            ctx.st.editor_mode = EditorMode::Write;
+            ctx.st.cfg.live_preview_edit = on;
+            ctx.st.cfg.save();
+            ctx.st.editor_toolbar_open = false;
+            ctx.st.mode_menu_open = false;
+            ctx.st.input_focus = InputFocus::Editor;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::ToggleLivePreview => {
+            let next = !ctx.st.cfg.live_preview_edit;
+            ctx.st.cfg.live_preview_edit = next;
+            ctx.st.cfg.save();
+        }
+        HitAction::JumpEditorToLine(line_idx) => {
+            let mut byte_off = 0usize;
+            for (idx, seg) in ctx.st.editor_text.split_inclusive('\n').enumerate() {
+                if idx == line_idx {
+                    break;
+                }
+                byte_off += seg.len();
+            }
+            let c_idx = ctx.st.editor_text[..byte_off.min(ctx.st.editor_text.len())].chars().count();
+            ctx.st.caret = c_idx;
+            ctx.st.sel_anchor = c_idx;
+            ctx.st.input_focus = InputFocus::Editor;
+            ctx.st.caret_blink_at = Instant::now();
         }
         HitAction::ToggleEditorToolbar => {
             ctx.st.mode_menu_open = false;

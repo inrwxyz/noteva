@@ -246,3 +246,27 @@ fn toggle_note_done_uses_sidecar_without_polluting_markdown() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mermaid_parser_handles_lr_subgraphs_and_edge_labels() {
+    let md = "\
+```mermaid
+flowchart LR
+subgraph Phase1[\"Intake\"]
+A[Note] -->|parse| B[AST]
+end
+B -->|render| C[Canvas]
+```
+";
+    let blocks = parse_document(md);
+    let Some(Block::Diagram { direction, nodes, edges, .. }) = blocks.into_iter().find(|b| matches!(b, Block::Diagram { .. })) else {
+        panic!("expected Diagram block");
+    };
+    assert_eq!(direction, noteva::core::markdown::DiagramDir::LeftRight);
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes[0].group.as_deref(), Some("Intake"));
+    assert_eq!(nodes[1].group.as_deref(), Some("Intake"));
+    assert_eq!(nodes[2].group, None);
+    assert_eq!(edges[0].label, "parse");
+    assert_eq!(edges[1].label, "render");
+}

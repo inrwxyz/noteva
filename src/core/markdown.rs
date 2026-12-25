@@ -65,6 +65,12 @@ pub enum ColAlign {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagramDir {
+    TopDown,
+    LeftRight,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagramNode {
     pub id: String,
@@ -105,6 +111,7 @@ pub enum Block {
         line_idx: usize,
     },
     Diagram {
+        direction: DiagramDir,
         nodes: Vec<DiagramNode>,
         edges: Vec<DiagramEdge>,
         raw_lines: Vec<String>,
@@ -341,11 +348,16 @@ fn split_table_row(line: &str) -> Vec<String> {
     s.split('|').map(|c| c.trim().to_string()).collect()
 }
 
-fn parse_flow_diagram(raw_lines: &[String]) -> Option<(Vec<DiagramNode>, Vec<DiagramEdge>)> {
+fn parse_flow_diagram(raw_lines: &[String]) -> Option<(DiagramDir, Vec<DiagramNode>, Vec<DiagramEdge>)> {
     let first = raw_lines.first()?.trim().to_ascii_lowercase();
     if !first.starts_with("graph ") && !first.starts_with("flowchart ") && first != "graph" && first != "flowchart" {
         return None;
     }
+    let direction = if first.ends_with(" lr") || first.ends_with(" rl") {
+        DiagramDir::LeftRight
+    } else {
+        DiagramDir::TopDown
+    };
 
     let mut nodes: Vec<DiagramNode> = Vec::new();
     let mut edges: Vec<DiagramEdge> = Vec::new();
@@ -394,7 +406,7 @@ fn parse_flow_diagram(raw_lines: &[String]) -> Option<(Vec<DiagramNode>, Vec<Dia
         if tr.is_empty() || tr.starts_with("%%") {
             continue;
         }
-        if let Some(rest) = tr.strip_prefix("subgraph ") {
+        if let Some(rest) = tr.strip_prefix("subgraph ").or_else(|| tr.strip_prefix("SUBGRAPH ")) {
             let name = rest.trim();
             let gname = if let Some(bi) = name.find('[') {
                 name[bi + 1..].trim_end_matches(']').trim_matches('"').to_string()
@@ -431,7 +443,7 @@ fn parse_flow_diagram(raw_lines: &[String]) -> Option<(Vec<DiagramNode>, Vec<Dia
     if nodes.is_empty() {
         None
     } else {
-        Some((nodes, edges))
+        Some((direction, nodes, edges))
     }
 }
 
@@ -470,8 +482,9 @@ pub fn parse_document(text: &str) -> Vec<Block> {
                 i += 1;
             }
             if lang == "mermaid" || lang == "flow" || lang == "diagram" {
-                if let Some((nodes, edges)) = parse_flow_diagram(&code_lines) {
+                if let Some((direction, nodes, edges)) = parse_flow_diagram(&code_lines) {
                     blocks.push(Block::Diagram {
+                        direction,
                         nodes,
                         edges,
                         raw_lines: code_lines,

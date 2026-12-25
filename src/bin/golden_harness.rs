@@ -203,8 +203,10 @@ pub fn parse_count(src: &str) -> usize {
 
 ```mermaid
 graph TD
-A[Markdown] --> B[Parser]
-B --> C[Direct2D]
+subgraph Pipeline[\"Core Pipeline\"]
+A[Markdown] -->|parse| B[AST]
+end
+B -->|draw| C[Direct2D]
 ```
 
 - [x] Properties card with tag pills
@@ -442,6 +444,27 @@ fn main() {
         "Add Document to Book modal must expose + Create Book button"
     );
 
+    // 12. Live Preview editing mode (formatted blocks with active line inline raw editor).
+    st.modal = None;
+    st.view = View::Write;
+    st.editor_mode = EditorMode::Write;
+    st.cfg.live_preview_edit = true;
+    st.input_focus = InputFocus::Editor;
+    st.editor_text = fs::read_to_string(&rich_doc).unwrap();
+    st.caret = st
+        .editor_text
+        .find("# System Overview")
+        .map(|b| st.editor_text[..b].chars().count())
+        .unwrap_or(0);
+    st.sel_anchor = st.caret;
+    st.editor_scroll = 0.0;
+    snap("12_editor_live_preview", &mut st, &mut d2d);
+    assert!(
+        st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::JumpEditorToLine(_))),
+        "Live Preview mode must make non-active blocks clickable to edit inline"
+    );
+    st.cfg.live_preview_edit = false;
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -498,6 +521,7 @@ fn name_to_static(s: &str) -> &'static str {
         "09_settings_onyx" => "09_settings_onyx",
         "10_settings_typography" => "10_settings_typography",
         "11_modal_add_to_book" => "11_modal_add_to_book",
+        "12_editor_live_preview" => "12_editor_live_preview",
         _ => "scene",
     }
 }

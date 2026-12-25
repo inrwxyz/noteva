@@ -1,8 +1,8 @@
 use crate::core::autocomplete::{build_suggestions, detect_trigger, ActiveTrigger, Suggestion};
 use crate::core::markdown::{
     collect_tags_from_text, parse_document, parse_inline_rich, tokenize_code_line, Block,
-    CalloutKind, CodeTokenKind, ColAlign, DiagramEdge, DiagramNode, PropValue, PropertyEntry,
-    RichLine, SpanStyle,
+    CalloutKind, CodeTokenKind, ColAlign, DiagramDir, DiagramEdge, DiagramNode, PropValue,
+    PropertyEntry, RichLine, SpanStyle,
 };
 use crate::core::templates::ghost_suggestion;
 use crate::ui::d2d::{D2d, TextAlign};
@@ -147,7 +147,13 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
         rx = chat_r.x - 4.0;
     }
 
-    let mode_lbl = if st.editor_mode == EditorMode::Read { "Read" } else { "Write" };
+    let mode_lbl = if st.editor_mode == EditorMode::Read {
+        "Read"
+    } else if st.cfg.live_preview_edit {
+        "Live"
+    } else {
+        "Write"
+    };
     let mode_r = Rect::new(rx - 66.0, ty, 66.0, bh);
     st.mode_toggle_rect = mode_r;
     let mhov = st.is_hovered(mode_r);
@@ -267,24 +273,28 @@ fn draw_inline_tools_strip(d2d: &mut D2d, st: &mut AppState, left_x: f32, ty: f3
 fn draw_toolbar_popover(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     let t = st.theme.clone();
 
-    // Small Write / Read dropdown directly under the Write/Read pill.
+    // Write / Live / Read dropdown directly under the mode pill.
     if st.mode_menu_open {
-        let mw = 92.0;
-        let mh = 56.0;
+        let mw = 96.0;
+        let mh = 80.0;
         let mx = (st.mode_toggle_rect.x + st.mode_toggle_rect.w - mw).clamp(area.x + 8.0, (area.x + area.w - mw - 8.0).max(area.x + 8.0));
         let my = st.mode_toggle_rect.y + st.mode_toggle_rect.h + 4.0;
         let mr = Rect::new(mx, my, mw, mh);
         st.mode_menu_rect = mr;
         d2d.fill_rounded(mr.x, mr.y, mr.w, mr.h, 2.0, t.top_bg.with_alpha(0.98));
         d2d.stroke_rounded(mr.x, mr.y, mr.w, mr.h, 2.0, t.border_focus, 1.0);
-        for (i, (lbl, mode)) in [("Write", EditorMode::Write), ("Read", EditorMode::Read)].into_iter().enumerate() {
+        let opts = [
+            ("Write", st.editor_mode == EditorMode::Write && !st.cfg.live_preview_edit && !st.flow.active, HitAction::SetEditorMode(EditorMode::Write)),
+            ("Live", st.editor_mode == EditorMode::Write && st.cfg.live_preview_edit && !st.flow.active, HitAction::SetLivePreview(true)),
+            ("Read", st.editor_mode == EditorMode::Read && !st.flow.active, HitAction::SetEditorMode(EditorMode::Read)),
+        ];
+        for (i, (lbl, active, act)) in opts.into_iter().enumerate() {
             let rr = Rect::new(mr.x + 4.0, mr.y + 4.0 + i as f32 * 24.0, mw - 8.0, 24.0);
-            let active = st.editor_mode == mode && !st.flow.active;
             if active || st.is_hovered(rr) {
                 d2d.fill_rounded(rr.x, rr.y, rr.w, rr.h, 2.0, t.control_active);
             }
             d2d.draw_ui_text(lbl, rr.x + 8.0, rr.y, rr.w - 16.0, rr.h, 11.0, if active { t.settings_accent } else { t.text_bright }, active, TextAlign::Left, true);
-            st.push_hit(rr, HitAction::SetEditorMode(mode));
+            st.push_hit(rr, act);
         }
     } else {
         st.mode_menu_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
@@ -531,10 +541,11 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     );
     st.editor_rect = body_r;
 
-    if chat_active || st.editor_mode == EditorMode::Read {
+    let is_live = !chat_active && st.editor_mode == EditorMode::Write && st.cfg.live_preview_edit;
+    if chat_active || st.editor_mode == EditorMode::Read || is_live {
         st.active_ghost = None;
         st.popup_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
-        draw_reader(d2d, st, body_r);
+        draw_reader_ex(d2d, st, body_r, is_live);
         if chat_active {
             crate::ui::flow_mode::draw_chat_overlay(d2d, st, area, chat_bar_h);
         } else {
@@ -888,9 +899,9 @@ fn draw_properties_card(d2d: &mut D2d, props: &[PropertyEntry], t: &Theme, x: f3
                     } else {
                         t.settings_accent
                     };
-                    d2d.fill_rounded(px, py, pw, 18.0, 2.0, pc.with_alpha(if t.is_light { 0.14 } else { 0.18 }));
-                    d2d.stroke_rounded(px, py, pw, 18.0, 2.0, pc.with_alpha(0.35), 1.0);
-                    d2d.draw_ui_text(item, px + 4.0, py, pw - 8.0, 18.0, 9.8, pc, false, TextAlign::Center, true);
+                    d2d.fill_rounded(px, py, pw, 19.0, 9.5, pc.with_alpha(if t.is_light { 0.14 } else { 0.17 }));
+                    d2d.stroke_rounded(px, py, pw, 19.0, 9.5, pc.with_alpha(0.42), 1.0);
+                    d2d.draw_ui_text(item, px + 5.0, py, pw - 10.0, 19.0, 9.8, pc, false, TextAlign::Center, true);
                     px += pw + 6.0;
                 }
             }
@@ -971,6 +982,7 @@ fn draw_code_block(d2d: &mut D2d, lang: &str, lines: &[String], t: &Theme, x: f3
 
 fn draw_diagram_block(
     d2d: &mut D2d,
+    direction: DiagramDir,
     nodes: &[DiagramNode],
     edges: &[DiagramEdge],
     t: &Theme,
@@ -978,7 +990,7 @@ fn draw_diagram_block(
     y: f32,
     w: f32,
 ) -> f32 {
-    // Simple layered layout based on longest distance from source nodes.
+    // Layered topological layout supporting TopDown and LeftRight flows, subgraphs, and edge labels.
     let mut depth: HashMap<&str, usize> = HashMap::new();
     for n in nodes {
         depth.insert(n.id.as_str(), 0);
@@ -1003,56 +1015,168 @@ fn draw_diagram_block(
         layers[*depth.get(n.id.as_str()).unwrap_or(&0)].push(n);
     }
 
-    let box_h = 34.0;
-    let row_gap = 28.0;
-    let total_h = 34.0 + layers.len() as f32 * box_h + layers.len().saturating_sub(1) as f32 * row_gap + 20.0;
-
-    d2d.fill_rounded(x, y, w, total_h, 2.0, t.code_bg());
-    d2d.stroke_rounded(x, y, w, total_h, 2.0, t.divider, 1.0);
-    d2d.fill_rect(x + 1.0, y + 1.0, (w - 2.0).max(1.0), 21.0, t.control_bg.with_alpha(0.7));
-    d2d.draw_line(x, y + 22.0, x + w, y + 22.0, t.divider, 1.0);
-    d2d.draw_ui_text("DIAGRAM", x + 10.0, y, w - 20.0, 22.0, 9.4, t.text_dim, true, TextAlign::Left, true);
-
+    let hdr_h = 22.0;
+    let pad_x = 18.0;
+    let pad_top = 18.0;
+    let pad_bot = 18.0;
     let mut pos: HashMap<&str, Rect> = HashMap::new();
-    let mut ly = y + 34.0;
-    for layer in &layers {
-        let n_cnt = layer.len().max(1);
-        let gap = 14.0;
-        let box_w = ((w - 28.0 - gap * (n_cnt - 1) as f32) / n_cnt as f32).clamp(76.0, 200.0);
-        let total_rw = box_w * n_cnt as f32 + gap * (n_cnt - 1) as f32;
-        let mut lx = x + (w - total_rw) * 0.5;
-        for node in layer {
-            let r = Rect::new(lx, ly, box_w, box_h);
-            pos.insert(node.id.as_str(), r);
-            lx += box_w + gap;
+
+    let body_h = match direction {
+        DiagramDir::TopDown => {
+            let box_h = 34.0;
+            let row_gap = 32.0;
+            let mut ly = y + hdr_h + pad_top;
+            for layer in &layers {
+                let n_cnt = layer.len().max(1);
+                let gap = 14.0;
+                let box_w = ((w - pad_x * 2.0 - gap * (n_cnt - 1) as f32) / n_cnt as f32).clamp(78.0, 210.0);
+                let total_rw = box_w * n_cnt as f32 + gap * (n_cnt - 1) as f32;
+                let mut lx = x + (w - total_rw) * 0.5;
+                for node in layer {
+                    pos.insert(node.id.as_str(), Rect::new(lx, ly, box_w, box_h));
+                    lx += box_w + gap;
+                }
+                ly += box_h + row_gap;
+            }
+            (layers.len() as f32 * box_h) + layers.len().saturating_sub(1) as f32 * row_gap
         }
-        ly += box_h + row_gap;
+        DiagramDir::LeftRight => {
+            let max_rows = layers.iter().map(|l| l.len()).max().unwrap_or(1).max(1);
+            let box_h = 34.0;
+            let row_gap = 16.0;
+            let col_cnt = layers.len().max(1);
+            let col_gap = 28.0;
+            let box_w = ((w - pad_x * 2.0 - col_gap * (col_cnt - 1) as f32) / col_cnt as f32).clamp(74.0, 176.0);
+            let total_cw = box_w * col_cnt as f32 + col_gap * (col_cnt - 1) as f32;
+            let mut lx = x + (w - total_cw) * 0.5;
+            let content_h = max_rows as f32 * box_h + max_rows.saturating_sub(1) as f32 * row_gap;
+            for layer in &layers {
+                let col_h = layer.len() as f32 * box_h + layer.len().saturating_sub(1) as f32 * row_gap;
+                let mut ly = y + hdr_h + pad_top + (content_h - col_h) * 0.5;
+                for node in layer {
+                    pos.insert(node.id.as_str(), Rect::new(lx, ly, box_w, box_h));
+                    ly += box_h + row_gap;
+                }
+                lx += box_w + col_gap;
+            }
+            content_h
+        }
+    };
+
+    let has_groups = nodes.iter().any(|n| n.group.is_some());
+    let group_extra = if has_groups { 18.0 } else { 0.0 };
+    let total_h = hdr_h + pad_top + body_h + pad_bot + group_extra;
+
+    d2d.fill_rounded(x, y, w, total_h, 3.0, t.code_bg());
+    d2d.stroke_rounded(x, y, w, total_h, 3.0, t.divider, 1.0);
+    d2d.fill_rect(x + 1.0, y + 1.0, (w - 2.0).max(1.0), hdr_h - 1.0, t.control_bg.with_alpha(0.75));
+    d2d.draw_line(x, y + hdr_h, x + w, y + hdr_h, t.divider, 1.0);
+    let badge = if direction == DiagramDir::LeftRight { "DIAGRAM · LR" } else { "DIAGRAM" };
+    d2d.draw_ui_text(badge, x + 10.0, y, w - 20.0, hdr_h, 9.2, t.text_dim, true, TextAlign::Left, true);
+
+    // Subtle subgraph group containers behind child nodes.
+    let mut group_order: Vec<&str> = Vec::new();
+    for n in nodes {
+        if let Some(ref g) = n.group {
+            if !group_order.contains(&g.as_str()) {
+                group_order.push(g.as_str());
+            }
+        }
+    }
+    for (gi, gname) in group_order.iter().enumerate() {
+        let mut min_x = f32::MAX;
+        let mut min_y = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut max_y = f32::MIN;
+        for n in nodes {
+            if n.group.as_deref() == Some(*gname) {
+                if let Some(r) = pos.get(n.id.as_str()) {
+                    min_x = min_x.min(r.x);
+                    min_y = min_y.min(r.y);
+                    max_x = max_x.max(r.x + r.w);
+                    max_y = max_y.max(r.y + r.h);
+                }
+            }
+        }
+        if min_x < max_x {
+            let gc = t.tag_color(gi);
+            let gx = (min_x - 8.0).max(x + 8.0);
+            let gy = (min_y - 16.0).max(y + hdr_h + 4.0);
+            let gw = (max_x + 8.0).min(x + w - 8.0) - gx;
+            let gh = (max_y + 8.0).min(y + total_h - 6.0) - gy;
+            d2d.fill_rounded(gx, gy, gw, gh, 4.0, gc.with_alpha(if t.is_light { 0.06 } else { 0.07 }));
+            d2d.stroke_rounded(gx, gy, gw, gh, 4.0, gc.with_alpha(0.32), 1.0);
+            d2d.draw_ui_text(gname, gx + 7.0, gy + 1.0, (gw - 14.0).max(20.0), 14.0, 8.8, gc.with_alpha(0.88), true, TextAlign::Left, true);
+        }
     }
 
-    // Draw edges first underneath boxes.
+    // Orthogonal stepped connectors underneath node cards for crisp visual routing.
     for e in edges {
         if let (Some(a), Some(b)) = (pos.get(e.from.as_str()), pos.get(e.to.as_str())) {
-            let x0 = a.x + a.w * 0.5;
-            let y0 = a.y + a.h;
-            let x1 = b.x + b.w * 0.5;
-            let y1 = b.y;
-            let col = t.settings_accent.with_alpha(0.65);
-            d2d.draw_line(x0, y0, x1, y1, col, 1.3);
-            d2d.draw_line(x1 - 3.5, y1 - 5.0, x1, y1, col, 1.3);
-            d2d.draw_line(x1 + 3.5, y1 - 5.0, x1, y1, col, 1.3);
+            let col = t.settings_accent.with_alpha(0.68);
+            match direction {
+                DiagramDir::TopDown => {
+                    let x0 = a.x + a.w * 0.5;
+                    let y0 = a.y + a.h;
+                    let x1 = b.x + b.w * 0.5;
+                    let y1 = b.y;
+                    let mid_y = (y0 + y1) * 0.5;
+                    if (x0 - x1).abs() < 2.0 {
+                        d2d.draw_line(x0, y0, x1, y1, col, 1.3);
+                    } else {
+                        d2d.draw_line(x0, y0, x0, mid_y, col, 1.3);
+                        d2d.draw_line(x0, mid_y, x1, mid_y, col, 1.3);
+                        d2d.draw_line(x1, mid_y, x1, y1, col, 1.3);
+                    }
+                    d2d.draw_line(x1 - 3.6, y1 - 5.2, x1, y1, col, 1.3);
+                    d2d.draw_line(x1 + 3.6, y1 - 5.2, x1, y1, col, 1.3);
+                    if !e.label.is_empty() {
+                        let lw = (e.label.chars().count() as f32 * 5.8 + 12.0).clamp(28.0, 120.0);
+                        let lx = (x0 + x1) * 0.5 - lw * 0.5;
+                        let ly = mid_y - 8.0;
+                        d2d.fill_rounded(lx, ly, lw, 15.0, 7.0, t.side_bg);
+                        d2d.stroke_rounded(lx, ly, lw, 15.0, 7.0, t.divider, 1.0);
+                        d2d.draw_ui_text(&e.label, lx + 4.0, ly, lw - 8.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+                    }
+                }
+                DiagramDir::LeftRight => {
+                    let x0 = a.x + a.w;
+                    let y0 = a.y + a.h * 0.5;
+                    let x1 = b.x;
+                    let y1 = b.y + b.h * 0.5;
+                    let mid_x = (x0 + x1) * 0.5;
+                    if (y0 - y1).abs() < 2.0 {
+                        d2d.draw_line(x0, y0, x1, y1, col, 1.3);
+                    } else {
+                        d2d.draw_line(x0, y0, mid_x, y0, col, 1.3);
+                        d2d.draw_line(mid_x, y0, mid_x, y1, col, 1.3);
+                        d2d.draw_line(mid_x, y1, x1, y1, col, 1.3);
+                    }
+                    d2d.draw_line(x1 - 5.2, y1 - 3.6, x1, y1, col, 1.3);
+                    d2d.draw_line(x1 - 5.2, y1 + 3.6, x1, y1, col, 1.3);
+                    if !e.label.is_empty() {
+                        let lw = (e.label.chars().count() as f32 * 5.8 + 12.0).clamp(28.0, 120.0);
+                        let lx = mid_x - lw * 0.5;
+                        let ly = (y0 + y1) * 0.5 - 8.0;
+                        d2d.fill_rounded(lx, ly, lw, 15.0, 7.0, t.side_bg);
+                        d2d.stroke_rounded(lx, ly, lw, 15.0, 7.0, t.divider, 1.0);
+                        d2d.draw_ui_text(&e.label, lx + 4.0, ly, lw - 8.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+                    }
+                }
+            }
         }
     }
 
-    // Draw nodes with crisp matte borders.
+    // Node cards with crisp matte borders.
     for node in nodes {
         if let Some(r) = pos.get(node.id.as_str()) {
-            d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, t.card_bg());
-            d2d.stroke_rounded(r.x, r.y, r.w, r.h, 2.0, t.border_focus, 1.0);
-            d2d.draw_ui_text(&node.label, r.x + 6.0, r.y, r.w - 12.0, r.h, 10.2, t.text_bright, false, TextAlign::Center, true);
+            d2d.fill_rounded(r.x, r.y, r.w, r.h, 3.0, t.card_bg());
+            d2d.stroke_rounded(r.x, r.y, r.w, r.h, 3.0, t.border_focus, 1.0);
+            d2d.draw_ui_text(&node.label, r.x + 6.0, r.y, r.w - 12.0, r.h, 10.0, t.text_bright, false, TextAlign::Center, true);
         }
     }
 
-    total_h + 12.0
+    total_h + 14.0
 }
 
 fn draw_callout(
@@ -1119,7 +1243,7 @@ fn draw_table(
     st: &mut AppState,
     headers: &[String],
     rows: &[Vec<String>],
-    _aligns: &[ColAlign],
+    aligns: &[ColAlign],
     x: f32,
     y: f32,
     w: f32,
@@ -1128,21 +1252,31 @@ fn draw_table(
     let t = st.theme.clone();
     let cols = headers.len().max(1);
     let col_w = w / cols as f32;
-    let cell_pad_x = 9.0;
-    let cell_pad_y = 6.0;
+    let cell_pad_x = 10.0;
+    let cell_pad_y = 8.0;
     let cell_size = (size - 1.2).max(11.0);
     let mut cy = y;
 
-    // Measure tallest wrapped header cell first.
-    let mut hdr_h = cell_size * 1.45 + cell_pad_y * 2.0;
-    for h in headers {
-        let rich = parse_inline_rich(h);
+    // Measure wrapped cell height WITH inline rich styling (e.g. monospace code widths).
+    let measure_cell = |d2d: &mut D2d, txt: &str, bold: bool| -> f32 {
+        let rich = parse_inline_rich(txt);
         let wide: Vec<u16> = rich.plain.encode_utf16().collect();
-        if let Some(layout) = d2d.create_layout(&wide, (col_w - cell_pad_x * 2.0).max(20.0), 400.0, cell_size, true, false) {
+        if wide.is_empty() {
+            return cell_size * 1.45;
+        }
+        if let Some(layout) = d2d.create_layout(&wide, (col_w - cell_pad_x * 2.0).max(20.0), 800.0, cell_size, bold, false) {
+            apply_rich_style_ranges(&layout, &rich);
             let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
             let _ = unsafe { layout.GetMetrics(&mut m) };
-            hdr_h = hdr_h.max(m.height + cell_pad_y * 2.0);
+            (m.height + 2.5).max(cell_size * 1.45)
+        } else {
+            cell_size * 1.45
         }
+    };
+
+    let mut hdr_h = cell_size * 1.45 + cell_pad_y * 2.0;
+    for h in headers {
+        hdr_h = hdr_h.max(measure_cell(d2d, h, true) + cell_pad_y * 2.0);
     }
     d2d.fill_rect(x, cy, w, hdr_h, t.control_bg);
     d2d.stroke_rect(x, cy, w, hdr_h, t.divider, 1.0);
@@ -1151,21 +1285,15 @@ fn draw_table(
         if ci > 0 {
             d2d.draw_line(cx, cy, cx, cy + hdr_h, t.divider, 1.0);
         }
+        let _ = aligns.get(ci);
         let _ = draw_rich_layout(d2d, st, h, cx + cell_pad_x, cy + cell_pad_y, (col_w - cell_pad_x * 2.0).max(20.0), cell_size, t.title_text, true, false, false);
     }
     cy += hdr_h;
 
     for (ri, row) in rows.iter().enumerate() {
-        // Measure tallest wrapped cell in this row first.
-        let mut rh = cell_size * 1.38 + cell_pad_y * 2.0;
+        let mut rh = cell_size * 1.45 + cell_pad_y * 2.0;
         for cell in row.iter().take(cols) {
-            let rich = parse_inline_rich(cell);
-            let wide: Vec<u16> = rich.plain.encode_utf16().collect();
-            if let Some(layout) = d2d.create_layout(&wide, (col_w - cell_pad_x * 2.0).max(20.0), 600.0, cell_size, false, false) {
-                let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
-                let _ = unsafe { layout.GetMetrics(&mut m) };
-                rh = rh.max(m.height + cell_pad_y * 2.0);
-            }
+            rh = rh.max(measure_cell(d2d, cell, false) + cell_pad_y * 2.0);
         }
         if ri % 2 == 1 {
             d2d.fill_rect(x, cy, w, rh, t.hover_row_bg);
@@ -1181,21 +1309,104 @@ fn draw_table(
         cy += rh;
     }
 
-    (cy - y) + 14.0
+    (cy - y) + 16.0
 }
 
-fn draw_reader(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
+fn draw_live_inline_block(d2d: &mut D2d, st: &mut AppState, start_line: usize, end_line: usize, x: f32, y: f32, w: f32, size: f32) -> f32 {
+    let t = st.theme.clone();
+    let raw_lines: Vec<&str> = st.editor_text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    if raw_lines.is_empty() || start_line >= raw_lines.len() {
+        return 0.0;
+    }
+    let last = end_line.min(raw_lines.len().saturating_sub(1));
+    let slice_text = raw_lines[start_line..=last].join("\n");
+    let display = if slice_text.is_empty() { " " } else { slice_text.as_str() };
+    let wide: Vec<u16> = display.encode_utf16().collect();
+    let Some(layout) = d2d.create_layout(&wide, (w - 20.0).max(40.0), 1_600.0, size, false, false) else {
+        return size * 1.4;
+    };
+    let mut lm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+    let _ = unsafe { layout.GetMetrics(&mut lm) };
+    let h = (lm.height + 12.0).max(size * 1.65);
+
+    d2d.fill_rounded(x - 4.0, y - 2.0, w + 8.0, h, 3.0, t.card_bg());
+    d2d.fill_rect(x - 4.0, y - 2.0, 2.5, h, t.settings_accent);
+    d2d.stroke_rounded(x - 4.0, y - 2.0, w + 8.0, h, 3.0, t.border_focus.with_alpha(0.55), 1.0);
+    d2d.draw_layout(&layout, x + 6.0, y + 4.0, t.text_bright);
+
+    // Map caret within this active block slice.
+    let mut block_start_chars = 0usize;
+    for seg in st.editor_text.split_inclusive('\n').take(start_line) {
+        block_start_chars += seg.chars().count();
+    }
+    let local_caret = st.caret.saturating_sub(block_start_chars).min(slice_text.chars().count());
+    let c16 = char_to_utf16(&slice_text, local_caret);
+    let mut px = 0.0f32;
+    let mut py = 0.0f32;
+    let mut hm = DWRITE_HIT_TEST_METRICS::default();
+    let ok = unsafe { layout.HitTestTextPosition(c16, false, &mut px, &mut py, &mut hm).is_ok() };
+    let (cx, cy, ch) = if ok {
+        (x + 6.0 + px, y + 4.0 + py, hm.height.max(size * 1.25))
+    } else {
+        (x + 6.0, y + 4.0, size * 1.25)
+    };
+    if st.input_focus == InputFocus::Editor && (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 {
+        d2d.fill_rect(cx, cy + 1.0, 1.6, ch - 2.0, t.settings_accent);
+    }
+    h + 4.0
+}
+
+fn draw_reader_ex(d2d: &mut D2d, st: &mut AppState, body_r: Rect, live_mode: bool) {
     let t = st.theme.clone();
     let size = st.cfg.editor_font_size;
     let raw_text = st.editor_text.clone();
+    let active_line = if live_mode {
+        let cb = char_to_byte(&raw_text, st.caret);
+        Some(raw_text[..cb.min(raw_text.len())].matches('\n').count())
+    } else {
+        None
+    };
     let blocks = parse_document(&raw_text);
     let active_path = st.active_note.clone();
+    let fm_end_line = if raw_text.starts_with("---\n") || raw_text.starts_with("---\r\n") {
+        let after_open = raw_text.find('\n').map(|i| i + 1).unwrap_or(0);
+        raw_text[after_open..]
+            .find("\n---")
+            .map(|rel| raw_text[..after_open + rel + 4].matches('\n').count())
+            .unwrap_or(0)
+    } else {
+        0
+    };
 
-    d2d.push_clip(body_r.x - 4.0, body_r.y - 4.0, body_r.w + 8.0, body_r.h + 8.0);
+    d2d.push_clip(body_r.x - 6.0, body_r.y - 4.0, body_r.w + 12.0, body_r.h + 8.0);
     let mut y = body_r.y - st.editor_scroll;
     let start_y = y;
 
     for block in blocks {
+        let blk_range = match &block {
+            Block::Properties(_) => Some((0, fm_end_line)),
+            Block::Heading { line_idx, .. } => Some((*line_idx, *line_idx)),
+            Block::Callout { line_idx, lines, .. } => Some((*line_idx, line_idx + lines.len())),
+            Block::Table { line_idx, rows, .. } => Some((*line_idx, line_idx + 1 + rows.len())),
+            Block::CodeBlock { line_idx, lines, .. } => Some((*line_idx, line_idx + lines.len() + 1)),
+            Block::Diagram { line_idx, raw_lines, .. } => Some((*line_idx, line_idx + raw_lines.len() + 1)),
+            Block::Divider { line_idx } => Some((*line_idx, *line_idx)),
+            Block::ImageEmbed { line_idx, .. } => Some((*line_idx, *line_idx)),
+            Block::Quote { line_idx, lines, .. } => Some((*line_idx, line_idx + lines.len().saturating_sub(1))),
+            Block::TaskItem { line_idx, .. } => Some((*line_idx, *line_idx)),
+            Block::BulletItem { line_idx, .. } => Some((*line_idx, *line_idx)),
+            Block::NumberedItem { line_idx, .. } => Some((*line_idx, *line_idx)),
+            Block::Paragraph { line_idx, lines } => Some((*line_idx, line_idx + lines.len().saturating_sub(1))),
+            Block::Blank => None,
+        };
+        if let (Some(al), Some((ls, le))) = (active_line, blk_range) {
+            if al >= ls && al <= le {
+                y += draw_live_inline_block(d2d, st, ls, le, body_r.x, y, body_r.w, size);
+                continue;
+            }
+        }
+        let block_y0 = y;
+        let before_hits = st.hit_zones.len();
         match block {
             Block::Blank => {
                 y += size * 0.56;
@@ -1229,8 +1440,8 @@ fn draw_reader(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
             Block::CodeBlock { lang, lines, .. } => {
                 y += draw_code_block(d2d, &lang, &lines, &t, body_r.x, y, body_r.w, size);
             }
-            Block::Diagram { nodes, edges, .. } => {
-                y += draw_diagram_block(d2d, &nodes, &edges, &t, body_r.x, y, body_r.w);
+            Block::Diagram { direction, nodes, edges, .. } => {
+                y += draw_diagram_block(d2d, direction, &nodes, &edges, &t, body_r.x, y, body_r.w);
             }
             Block::Divider { .. } => {
                 d2d.draw_line(body_r.x, y + 7.0, body_r.x + body_r.w, y + 7.0, t.divider, 1.0);
@@ -1309,6 +1520,19 @@ fn draw_reader(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
                 let joined = lines.join(" ");
                 let lh = draw_rich_layout(d2d, st, &joined, body_r.x, y, body_r.w, size, t.text_bright, false, false, false);
                 y += lh + 6.0;
+            }
+        }
+        // In Live Preview mode, clicking any non-active block jumps the caret into its raw lines.
+        if let Some((ls, _)) = blk_range {
+            if live_mode && y > body_r.y && block_y0 < body_r.y + body_r.h {
+                let ry0 = block_y0.max(body_r.y);
+                let ry1 = y.min(body_r.y + body_r.h);
+                if ry1 > ry0 + 2.0 {
+                    st.hit_zones.insert(
+                        before_hits,
+                        (Rect::new(body_r.x, ry0, body_r.w, ry1 - ry0), HitAction::JumpEditorToLine(ls)),
+                    );
+                }
             }
         }
     }
