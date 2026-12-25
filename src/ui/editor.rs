@@ -768,6 +768,24 @@ fn draw_rich_layout(
     italic: bool,
     strike_all: bool,
 ) -> f32 {
+    draw_rich_layout_aligned(d2d, st, text, x, y, max_w, size, base_col, bold, italic, strike_all, ColAlign::Left)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rich_layout_aligned(
+    d2d: &mut D2d,
+    st: &mut AppState,
+    text: &str,
+    x: f32,
+    y: f32,
+    max_w: f32,
+    size: f32,
+    base_col: Rgba,
+    bold: bool,
+    italic: bool,
+    strike_all: bool,
+    align: ColAlign,
+) -> f32 {
     let t = st.theme.clone();
     let rich = parse_inline_rich(text);
     let wide: Vec<u16> = rich.plain.encode_utf16().collect();
@@ -777,6 +795,14 @@ fn draw_rich_layout(
     let Some(layout) = d2d.create_layout(&wide, max_w.max(20.0), 4_000.0, size, bold, italic) else {
         return size * 1.35;
     };
+    unsafe {
+        let ta = match align {
+            ColAlign::Left => windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_LEADING,
+            ColAlign::Center => windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER,
+            ColAlign::Right => windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+        };
+        let _ = layout.SetTextAlignment(ta);
+    }
     apply_rich_style_ranges(&layout, &rich);
     if strike_all {
         unsafe {
@@ -1017,15 +1043,74 @@ fn draw_diagram_block(
 
     let hdr_h = 22.0;
     let pad_x = 18.0;
-    let pad_top = 18.0;
-    let pad_bot = 18.0;
+    let pad_top = 20.0;
+    let pad_bot = 22.0;
     let mut pos: HashMap<&str, Rect> = HashMap::new();
 
+    // Group order preserved from diagram definition for clean non-overlapping subgraph lanes.
+    let mut group_order: Vec<&str> = Vec::new();
+    for n in nodes {
+        if let Some(ref g) = n.group {
+            if !group_order.contains(&g.as_str()) {
+                group_order.push(g.as_str());
+            }
+        }
+    }
+    let has_groups = !group_order.is_empty();
+
     let body_h = match direction {
+        DiagramDir::TopDown if group_order.len() >= 2 => {
+            // Place each subgraph in its own horizontal lane so group boxes never collide.
+            let lane_gap = 20.0;
+            let lane_cnt = group_order.len();
+            let lane_w = ((w - pad_x * 2.0 - lane_gap * (lane_cnt - 1) as f32) / lane_cnt as f32).max(110.0);
+            let mut max_bottom = y + hdr_h + pad_top;
+            let box_h = 34.0;
+            let row_gap = 26.0;
+            for (li, gname) in group_order.iter().enumerate() {
+                let lx0 = x + pad_x + li as f32 * (lane_w + lane_gap);
+                let g_nodes: Vec<&DiagramNode> = nodes.iter().filter(|n| n.group.as_deref() == Some(*gname)).collect();
+                let mut g_layers: Vec<Vec<&DiagramNode>> = vec![Vec::new(); max_d + 1];
+                for gn in g_nodes {
+                    g_layers[*depth.get(gn.id.as_str()).unwrap_or(&0)].push(gn);
+                }
+                let mut ly = y + hdr_h + pad_top + 14.0;
+                for layer in g_layers.into_iter().filter(|l| !l.is_empty()) {
+                    let n_cnt = layer.len().max(1);
+                    let inner_gap = 8.0;
+                    let bw = ((lane_w - 18.0 - inner_gap * (n_cnt - 1) as f32) / n_cnt as f32).clamp(62.0, lane_w - 18.0);
+                    let rw = bw * n_cnt as f32 + inner_gap * (n_cnt - 1) as f32;
+                    let mut bx = lx0 + (lane_w - rw) * 0.5;
+                    for node in layer {
+                        pos.insert(node.id.as_str(), Rect::new(bx, ly, bw, box_h));
+                        bx += bw + inner_gap;
+                    }
+                    max_bottom = max_bottom.max(ly + box_h);
+                    ly += box_h + row_gap;
+                }
+            }
+            // Place any ungrouped nodes below the lanes centered.
+            let ungrouped: Vec<&DiagramNode> = nodes.iter().filter(|n| n.group.is_none()).collect();
+            if !ungrouped.is_empty() {
+                let ly = max_bottom + 28.0;
+                let n_cnt = ungrouped.len().max(1);
+                let gap = 14.0;
+                let bw = ((w - pad_x * 2.0 - gap * (n_cnt - 1) as f32) / n_cnt as f32).clamp(78.0, 210.0);
+                let rw = bw * n_cnt as f32 + gap * (n_cnt - 1) as f32;
+                let mut bx = x + (w - rw) * 0.5;
+                for node in ungrouped {
+                    pos.insert(node.id.as_str(), Rect::new(bx, ly, bw, box_h));
+                    bx += bw + gap;
+                }
+                max_bottom = ly + box_h;
+            }
+            (max_bottom - (y + hdr_h + pad_top)).max(box_h)
+        }
         DiagramDir::TopDown => {
             let box_h = 34.0;
-            let row_gap = 32.0;
-            let mut ly = y + hdr_h + pad_top;
+            let row_gap = 36.0;
+            let mut ly = y + hdr_h + pad_top + if has_groups { 12.0 } else { 0.0 };
+            let mut max_bottom = ly;
             for layer in &layers {
                 let n_cnt = layer.len().max(1);
                 let gap = 14.0;
@@ -1036,9 +1121,10 @@ fn draw_diagram_block(
                     pos.insert(node.id.as_str(), Rect::new(lx, ly, box_w, box_h));
                     lx += box_w + gap;
                 }
+                max_bottom = ly + box_h;
                 ly += box_h + row_gap;
             }
-            (layers.len() as f32 * box_h) + layers.len().saturating_sub(1) as f32 * row_gap
+            (max_bottom - (y + hdr_h + pad_top)).max(box_h)
         }
         DiagramDir::LeftRight => {
             let max_rows = layers.iter().map(|l| l.len()).max().unwrap_or(1).max(1);
@@ -1063,8 +1149,7 @@ fn draw_diagram_block(
         }
     };
 
-    let has_groups = nodes.iter().any(|n| n.group.is_some());
-    let group_extra = if has_groups { 18.0 } else { 0.0 };
+    let group_extra = if has_groups { 12.0 } else { 0.0 };
     let total_h = hdr_h + pad_top + body_h + pad_bot + group_extra;
 
     d2d.fill_rounded(x, y, w, total_h, 3.0, t.code_bg());
@@ -1075,14 +1160,6 @@ fn draw_diagram_block(
     d2d.draw_ui_text(badge, x + 10.0, y, w - 20.0, hdr_h, 9.2, t.text_dim, true, TextAlign::Left, true);
 
     // Subtle subgraph group containers behind child nodes.
-    let mut group_order: Vec<&str> = Vec::new();
-    for n in nodes {
-        if let Some(ref g) = n.group {
-            if !group_order.contains(&g.as_str()) {
-                group_order.push(g.as_str());
-            }
-        }
-    }
     for (gi, gname) in group_order.iter().enumerate() {
         let mut min_x = f32::MAX;
         let mut min_y = f32::MAX;
@@ -1120,23 +1197,50 @@ fn draw_diagram_block(
                     let y0 = a.y + a.h;
                     let x1 = b.x + b.w * 0.5;
                     let y1 = b.y;
-                    let mid_y = (y0 + y1) * 0.5;
-                    if (x0 - x1).abs() < 2.0 {
-                        d2d.draw_line(x0, y0, x1, y1, col, 1.3);
+                    let same_lane_back = y1 <= y0 + 2.0 && (a.x - b.x).abs() > a.w * 0.6;
+                    if same_lane_back {
+                        // Cross-lane edge: route cleanly through the inter-lane gutter right-to-left (or left-to-right).
+                        let (sx, tx) = if b.x >= a.x + a.w {
+                            (a.x + a.w, b.x)
+                        } else {
+                            (a.x, b.x + b.w)
+                        };
+                        let sy = a.y + a.h * 0.5;
+                        let ty = b.y + b.h * 0.5;
+                        let mx = (sx + tx) * 0.5;
+                        d2d.draw_line(sx, sy, mx, sy, col, 1.3);
+                        d2d.draw_line(mx, sy, mx, ty, col, 1.3);
+                        d2d.draw_line(mx, ty, tx, ty, col, 1.3);
+                        let dir = if tx >= mx { 1.0 } else { -1.0 };
+                        d2d.draw_line(tx - 5.2 * dir, ty - 3.6, tx, ty, col, 1.3);
+                        d2d.draw_line(tx - 5.2 * dir, ty + 3.6, tx, ty, col, 1.3);
+                        if !e.label.is_empty() {
+                            let lw = (e.label.chars().count() as f32 * 5.8 + 12.0).clamp(28.0, 120.0);
+                            let lx = mx - lw * 0.5;
+                            let ly = (sy + ty) * 0.5 - 8.0;
+                            d2d.fill_rounded(lx, ly, lw, 15.0, 7.0, t.side_bg);
+                            d2d.stroke_rounded(lx, ly, lw, 15.0, 7.0, t.divider, 1.0);
+                            d2d.draw_ui_text(&e.label, lx + 4.0, ly, lw - 8.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+                        }
                     } else {
-                        d2d.draw_line(x0, y0, x0, mid_y, col, 1.3);
-                        d2d.draw_line(x0, mid_y, x1, mid_y, col, 1.3);
-                        d2d.draw_line(x1, mid_y, x1, y1, col, 1.3);
-                    }
-                    d2d.draw_line(x1 - 3.6, y1 - 5.2, x1, y1, col, 1.3);
-                    d2d.draw_line(x1 + 3.6, y1 - 5.2, x1, y1, col, 1.3);
-                    if !e.label.is_empty() {
-                        let lw = (e.label.chars().count() as f32 * 5.8 + 12.0).clamp(28.0, 120.0);
-                        let lx = (x0 + x1) * 0.5 - lw * 0.5;
-                        let ly = mid_y - 8.0;
-                        d2d.fill_rounded(lx, ly, lw, 15.0, 7.0, t.side_bg);
-                        d2d.stroke_rounded(lx, ly, lw, 15.0, 7.0, t.divider, 1.0);
-                        d2d.draw_ui_text(&e.label, lx + 4.0, ly, lw - 8.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+                        let mid_y = (y0 + y1) * 0.5;
+                        if (x0 - x1).abs() < 2.0 {
+                            d2d.draw_line(x0, y0, x1, y1, col, 1.3);
+                        } else {
+                            d2d.draw_line(x0, y0, x0, mid_y, col, 1.3);
+                            d2d.draw_line(x0, mid_y, x1, mid_y, col, 1.3);
+                            d2d.draw_line(x1, mid_y, x1, y1, col, 1.3);
+                        }
+                        d2d.draw_line(x1 - 3.6, y1 - 5.2, x1, y1, col, 1.3);
+                        d2d.draw_line(x1 + 3.6, y1 - 5.2, x1, y1, col, 1.3);
+                        if !e.label.is_empty() {
+                            let lw = (e.label.chars().count() as f32 * 5.8 + 12.0).clamp(28.0, 120.0);
+                            let lx = (x0 + x1) * 0.5 - lw * 0.5;
+                            let ly = mid_y - 8.0;
+                            d2d.fill_rounded(lx, ly, lw, 15.0, 7.0, t.side_bg);
+                            d2d.stroke_rounded(lx, ly, lw, 15.0, 7.0, t.divider, 1.0);
+                            d2d.draw_ui_text(&e.label, lx + 4.0, ly, lw - 8.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+                        }
                     }
                 }
                 DiagramDir::LeftRight => {
@@ -1285,8 +1389,8 @@ fn draw_table(
         if ci > 0 {
             d2d.draw_line(cx, cy, cx, cy + hdr_h, t.divider, 1.0);
         }
-        let _ = aligns.get(ci);
-        let _ = draw_rich_layout(d2d, st, h, cx + cell_pad_x, cy + cell_pad_y, (col_w - cell_pad_x * 2.0).max(20.0), cell_size, t.title_text, true, false, false);
+        let al = aligns.get(ci).copied().unwrap_or(ColAlign::Left);
+        let _ = draw_rich_layout_aligned(d2d, st, h, cx + cell_pad_x, cy + cell_pad_y, (col_w - cell_pad_x * 2.0).max(20.0), cell_size, t.title_text, true, false, false, al);
     }
     cy += hdr_h;
 
@@ -1304,7 +1408,8 @@ fn draw_table(
             if ci > 0 {
                 d2d.draw_line(cx, cy, cx, cy + rh, t.divider, 1.0);
             }
-            let _ = draw_rich_layout(d2d, st, cell, cx + cell_pad_x, cy + cell_pad_y, (col_w - cell_pad_x * 2.0).max(20.0), cell_size, t.text_bright, false, false, false);
+            let al = aligns.get(ci).copied().unwrap_or(ColAlign::Left);
+            let _ = draw_rich_layout_aligned(d2d, st, cell, cx + cell_pad_x, cy + cell_pad_y, (col_w - cell_pad_x * 2.0).max(20.0), cell_size, t.text_bright, false, false, false, al);
         }
         cy += rh;
     }

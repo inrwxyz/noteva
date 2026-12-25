@@ -414,6 +414,25 @@ fn decode_salt_b64(b64: &str) -> Result<[u8; 16], String> {
     Ok(salt)
 }
 
+fn canonical_key(p: &Path) -> String {
+    let base = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    base.to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+}
+
+fn file_fingerprint(path: &Path) -> Option<(String, usize, u64)> {
+    let fname = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let bytes = fs::read(path).ok()?;
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for b in &bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    Some((fname, bytes.len(), h))
+}
+
 impl Vault {
     pub fn open(root: PathBuf) -> Self {
         let _ = fs::create_dir_all(&root);
@@ -601,7 +620,7 @@ impl Vault {
         if self.auto_detect_external {
             let ext_list = self.external_folders.clone();
             for folder in ext_list {
-                if !folder.is_dir() || folder == self.root {
+                if !folder.is_dir() || canonical_key(&folder) == canonical_key(&self.root) {
                     continue;
                 }
                 let label = folder
@@ -613,6 +632,28 @@ impl Vault {
                 self.scan_md_dir_ext(&folder, NoteKind::Document, &slug, &label, book_keys, true);
             }
         }
+
+        // Deduplicate by physical canonical path and drop byte-identical external copies so
+        // linking overlapping or mirrored folders never lists the same note twice.
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut seen_content = std::collections::HashSet::new();
+        self.notes.retain(|n| {
+            let pkey = canonical_key(&n.path);
+            if !seen_paths.insert(pkey) {
+                return false;
+            }
+            let fp = file_fingerprint(&n.path);
+            if n.external {
+                if let Some(key) = fp {
+                    if !seen_content.insert(key) {
+                        return false;
+                    }
+                }
+            } else if let Some(key) = fp {
+                seen_content.insert(key);
+            }
+            true
+        });
 
         // Apply clean sidecar done flags (keeps Markdown files free of marker comments).
         let done_set = self.read_done_set();
@@ -689,6 +730,9 @@ impl Vault {
                 continue;
             }
             if p.is_dir() {
+                if external && canonical_key(&p) == canonical_key(&self.root) {
+                    continue;
+                }
                 self.scan_md_dir_ext(&p, kind, slug, title, book_keys, external);
             } else if p.is_file() && is_plain_md_file(&p) {
                 self.push_note_ext(&p, kind, slug, title, book_keys, external);

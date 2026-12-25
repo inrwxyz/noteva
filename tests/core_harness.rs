@@ -270,3 +270,31 @@ B -->|render| C[Canvas]
     assert_eq!(edges[0].label, "parse");
     assert_eq!(edges[1].label, "render");
 }
+
+#[test]
+fn overlapping_and_mirrored_external_folders_never_duplicate_notes() {
+    let parent = temp_vault("dedupe_parent");
+    let vault_root = parent.join("vault");
+    let mirror = parent.join("mirror");
+    fs::create_dir_all(vault_root.join("documents")).unwrap();
+    fs::create_dir_all(&mirror).unwrap();
+
+    let orig = vault_root.join("documents").join("alpha.md");
+    let copied = mirror.join("alpha.md");
+    let body = "# Alpha\nIdentical content across vault and mirror.";
+    fs::write(&orig, body).unwrap();
+    fs::write(&copied, body).unwrap();
+    let unique = mirror.join("beta.md");
+    fs::write(&unique, "# Beta\nOnly inside external folder.").unwrap();
+
+    let mut v = Vault::open(vault_root);
+    // Linking both the parent folder (containing vault) and a mirror copy must yield zero duplicates.
+    v.set_external_folders(&[parent.clone(), mirror], &HashMap::new());
+
+    let alphas = v.notes.iter().filter(|n| n.title == "Alpha").count();
+    let betas = v.notes.iter().filter(|n| n.title == "Beta").count();
+    assert_eq!(alphas, 1, "expected Alpha once across vault + overlapping parent + mirror");
+    assert_eq!(betas, 1, "expected unique external note Beta once");
+
+    let _ = fs::remove_dir_all(&parent);
+}

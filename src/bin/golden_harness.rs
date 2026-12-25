@@ -206,10 +206,13 @@ pub fn parse_count(src: &str) -> usize {
 
 ```mermaid
 graph TD
-subgraph Pipeline[\"Core Pipeline\"]
+subgraph Phase1[\"Intake\"]
 A[Markdown] -->|parse| B[AST]
 end
-B -->|draw| C[Direct2D]
+subgraph Phase2[\"Render\"]
+C[Layout] -->|draw| D[Direct2D]
+end
+B --> C
 ```
 
 - [x] Properties card with tag pills
