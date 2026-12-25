@@ -129,6 +129,15 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         canvas: noteva::core::canvas::CanvasDoc::default(),
         canvas_drag_card: None,
         canvas_link_from: None,
+        canvas_pan: (0.0, 0.0),
+        canvas_zoom: 1.0,
+        canvas_snap: true,
+        canvas_pan_drag: None,
+        graph_filters_open: false,
+        graph_show_orphans: true,
+        graph_show_arrows: true,
+        graph_group_by_kind: true,
+        graph_node_scale: 1.0,
         input_focus: InputFocus::None,
         modal: None,
         modal_text: String::new(),
@@ -483,6 +492,13 @@ fn main() {
     snap("13_board_canvas", &mut st, &mut d2d);
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasAddCard)));
 
+    // 14. Interactive Graph view with collapsible Filters / Groups / Display inspector panel open.
+    st.board_mode = BoardMode::Graph;
+    st.graph_scope = GraphScope::AllVault;
+    st.graph_filters_open = true;
+    snap("14_board_graph_filters", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::ToggleGraphOrphans)));
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -541,6 +557,7 @@ fn name_to_static(s: &str) -> &'static str {
         "11_modal_add_to_book" => "11_modal_add_to_book",
         "12_editor_live_preview" => "12_editor_live_preview",
         "13_board_canvas" => "13_board_canvas",
+        "14_board_graph_filters" => "14_board_graph_filters",
         _ => "scene",
     }
 }

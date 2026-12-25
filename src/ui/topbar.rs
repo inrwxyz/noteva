@@ -171,7 +171,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
         d2d.fill_circle(cx_g + 4.5, cy_g - 4.0, 2.2, gc);
         d2d.fill_circle(cx_g + 0.5, cy_g + 5.0, 2.2, gc);
         st.push_hit(g_r, HitAction::NavBoard);
-        st.push_tip(g_r, "Board & Graph");
+        st.push_tip(g_r, "Canvas, Whiteboard & Graph");
     }
 
     // Right side: optional single unified companion buddy + SMTC beat visualizer + sidebar toggle

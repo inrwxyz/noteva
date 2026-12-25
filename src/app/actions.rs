@@ -512,6 +512,33 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             let _ = ctx.st.canvas.save(&ctx.st.vault.root);
             ctx.st.show_toast("Canvas cleared");
         }
+        HitAction::OpenCanvas => {
+            ctx.st.home_folder_menu_open = false;
+            ctx.st.focus_mode = false;
+            ctx.st.view = View::Board;
+            ctx.st.board_mode = BoardMode::Canvas;
+        }
+        HitAction::ToggleCanvasSnap => {
+            ctx.st.canvas_snap = !ctx.st.canvas_snap;
+        }
+        HitAction::CanvasAdjZoom(delta) => {
+            ctx.st.canvas_zoom = (ctx.st.canvas_zoom + delta as f32 * 0.1).clamp(0.65, 1.6);
+        }
+        HitAction::ToggleGraphFilters => {
+            ctx.st.graph_filters_open = !ctx.st.graph_filters_open;
+        }
+        HitAction::ToggleGraphOrphans => {
+            ctx.st.graph_show_orphans = !ctx.st.graph_show_orphans;
+        }
+        HitAction::ToggleGraphArrows => {
+            ctx.st.graph_show_arrows = !ctx.st.graph_show_arrows;
+        }
+        HitAction::ToggleGraphGroupColor => {
+            ctx.st.graph_group_by_kind = !ctx.st.graph_group_by_kind;
+        }
+        HitAction::GraphAdjNodeSize(delta) => {
+            ctx.st.graph_node_scale = (ctx.st.graph_node_scale + delta as f32 * 0.1).clamp(0.7, 1.6);
+        }
         HitAction::SetBoardTool(t) => ctx.st.board_tool = t,
         HitAction::SetBoardColor(idx) => ctx.st.board_color_idx = idx % 6,
         HitAction::BoardUndo => {

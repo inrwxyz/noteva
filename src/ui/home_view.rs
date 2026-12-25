@@ -76,6 +76,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         ("New Story", NoteKind::Story, HitAction::PromptNewStory),
         ("New Script", NoteKind::Script, HitAction::PromptNewScript),
         ("New Doc", NoteKind::Document, HitAction::PromptNewDocument),
+        ("Canvas", NoteKind::General, HitAction::OpenCanvas),
     ];
     let gap = 10.0;
     let cols = actions.len() as f32;

@@ -95,12 +95,20 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 ctx.st.caret = hit_test_editor(&mut ctx.d2d, &ctx.st, x, y);
             }
             if let Some((cid, gx, gy)) = ctx.st.canvas_drag_card {
-                let lx = (x - ctx.st.board_rect.x - gx).max(8.0);
-                let ly = (y - ctx.st.board_rect.y - gy).max(8.0);
-                if let Some(c) = ctx.st.canvas.card_mut(cid) {
-                    c.x = lx;
-                    c.y = ly;
+                let zoom = ctx.st.canvas_zoom.clamp(0.65, 1.6);
+                let (pan_x, pan_y) = ctx.st.canvas_pan;
+                let mut wx = ((x - ctx.st.board_rect.x - pan_x) / zoom - gx).max(8.0);
+                let mut wy = ((y - ctx.st.board_rect.y - pan_y) / zoom - gy).max(8.0);
+                if ctx.st.canvas_snap {
+                    wx = ((wx / 28.0).round() * 28.0).max(0.0);
+                    wy = ((wy / 28.0).round() * 28.0).max(0.0);
                 }
+                if let Some(c) = ctx.st.canvas.card_mut(cid) {
+                    c.x = wx;
+                    c.y = wy;
+                }
+            } else if let Some((sx, sy, px0, py0)) = ctx.st.canvas_pan_drag {
+                ctx.st.canvas_pan = (px0 + (x - sx), py0 + (y - sy));
             }
             if ctx.st.drawing_board && ctx.st.board_rect.contains(x, y) {
                 let lx = x - ctx.st.board_rect.x;
@@ -241,11 +249,13 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     SetCapture(hwnd);
                     req_redraw(hwnd);
                 } else if ctx.st.view == View::Board && ctx.st.board_mode == BoardMode::Canvas && ctx.st.board_rect.contains(x, y) {
-                    let lx = x - ctx.st.board_rect.x;
-                    let ly = y - ctx.st.board_rect.y;
+                    let zoom = ctx.st.canvas_zoom.clamp(0.65, 1.6);
+                    let (pan_x, pan_y) = ctx.st.canvas_pan;
+                    let wx = (x - ctx.st.board_rect.x - pan_x) / zoom;
+                    let wy = (y - ctx.st.board_rect.y - pan_y) / zoom;
                     let hit_card = ctx.st.canvas.cards.iter().rev().find(|c| {
-                        lx >= c.x && lx <= c.x + c.w && ly >= c.y && ly <= c.y + c.h
-                    }).map(|c| (c.id, lx - c.x, ly - c.y));
+                        wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h
+                    }).map(|c| (c.id, wx - c.x, wy - c.y));
                     if let Some((cid, ox, oy)) = hit_card {
                         if let Some(src) = ctx.st.canvas_link_from.take() {
                             if ctx.st.canvas.connect(src, cid, "") {
@@ -258,6 +268,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         }
                     } else {
                         ctx.st.canvas_link_from = None;
+                        ctx.st.canvas_pan_drag = Some((x, y, pan_x, pan_y));
+                        SetCapture(hwnd);
                     }
                     req_redraw(hwnd);
                 }
@@ -329,6 +341,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if ctx.st.canvas_drag_card.is_some() {
                 ctx.st.canvas_drag_card = None;
                 let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                let _ = ReleaseCapture();
+            }
+            if ctx.st.canvas_pan_drag.is_some() {
+                ctx.st.canvas_pan_drag = None;
                 let _ = ReleaseCapture();
             }
             if ctx.st.dragging_editor || ctx.st.drawing_board {
