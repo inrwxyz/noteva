@@ -66,14 +66,24 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     let mut rx = area.x + area.w - 22.0;
     let read_r = Rect::new(rx - 42.0, ty, 42.0, bh);
     rx -= 44.0;
+    let chat_on = st.flow.active;
+    if st.cfg.flow_enabled {
+        let chat_r = Rect::new(rx - 42.0, ty, 42.0, bh);
+        rx -= 44.0;
+        d2d.fill_rounded(chat_r.x, chat_r.y, chat_r.w, chat_r.h, 2.0, if chat_on { t.control_active } else { t.control_bg });
+        d2d.draw_ui_text("Chat", chat_r.x, chat_r.y, chat_r.w, chat_r.h, 10.8, if chat_on { t.text_bright } else { t.text_muted }, chat_on, TextAlign::Center, true);
+        st.push_hit(chat_r, HitAction::ToggleChatMode);
+        st.push_tip(chat_r, "Toggle Chat / Flow Mode");
+    }
     let write_r = Rect::new(rx - 42.0, ty, 42.0, bh);
     rx -= 52.0;
 
-    let w_act = st.editor_mode == EditorMode::Write;
+    let w_act = st.editor_mode == EditorMode::Write && !chat_on;
+    let r_act = st.editor_mode == EditorMode::Read && !chat_on;
     d2d.fill_rounded(write_r.x, write_r.y, write_r.w, write_r.h, 2.0, if w_act { t.control_active } else { t.control_bg });
     d2d.draw_ui_text("Write", write_r.x, write_r.y, write_r.w, write_r.h, 10.8, if w_act { t.text_bright } else { t.text_muted }, w_act, TextAlign::Center, true);
-    d2d.fill_rounded(read_r.x, read_r.y, read_r.w, read_r.h, 2.0, if !w_act { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Read", read_r.x, read_r.y, read_r.w, read_r.h, 10.8, if !w_act { t.text_bright } else { t.text_muted }, !w_act, TextAlign::Center, true);
+    d2d.fill_rounded(read_r.x, read_r.y, read_r.w, read_r.h, 2.0, if r_act { t.control_active } else { t.control_bg });
+    d2d.draw_ui_text("Read", read_r.x, read_r.y, read_r.w, read_r.h, 10.8, if r_act { t.text_bright } else { t.text_muted }, r_act, TextAlign::Center, true);
     st.push_hit(write_r, HitAction::SetEditorMode(EditorMode::Write));
     st.push_hit(read_r, HitAction::SetEditorMode(EditorMode::Read));
 
@@ -251,7 +261,19 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
 
     let (prev_ch, next_ch) = st.vault.chapter_neighbors(&active_entry.path);
     let has_nav = prev_ch.is_some() || next_ch.is_some();
-    let bottom_pad = if has_nav { 36.0 } else { 10.0 };
+    let chat_active = st.flow.active && st.cfg.flow_enabled;
+    let chat_bar_h = if chat_active {
+        crate::ui::flow_mode::chat_bar_height(&st.flow.draft)
+    } else {
+        0.0
+    };
+    let bottom_pad = if chat_active {
+        chat_bar_h + 44.0
+    } else if has_nav {
+        36.0
+    } else {
+        10.0
+    };
 
     let pad_x = if st.focus_mode { ((area.w - 680.0) * 0.5).max(32.0) } else { 32.0 };
     let body_r = Rect::new(
@@ -262,10 +284,14 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     );
     st.editor_rect = body_r;
 
-    if st.editor_mode == EditorMode::Read {
+    if chat_active || st.editor_mode == EditorMode::Read {
         st.active_ghost = None;
         draw_reader(d2d, st, body_r);
-        draw_chapter_nav(d2d, st, area, prev_ch, next_ch);
+        if chat_active {
+            crate::ui::flow_mode::draw_chat_overlay(d2d, st, area, chat_bar_h);
+        } else {
+            draw_chapter_nav(d2d, st, area, prev_ch, next_ch);
+        }
         return;
     }
 
@@ -492,18 +518,78 @@ fn parse_inline_md(src: &str) -> ParsedLine {
     ParsedLine { plain, bold, italic, highlight }
 }
 
+fn strip_yaml_frontmatter(text: &str) -> &str {
+    let trimmed = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if !trimmed.starts_with("---\n") && !trimmed.starts_with("---\r\n") {
+        return text;
+    }
+    let after_open = if let Some(r) = trimmed.strip_prefix("---\r\n") { r } else { &trimmed[4..] };
+    for (idx, _) in after_open.match_indices("---") {
+        let before_ok = idx == 0 || after_open.as_bytes()[idx - 1] == b'\n';
+        let tail = &after_open[idx + 3..];
+        let after_ok = tail.is_empty() || tail.starts_with('\n') || tail.starts_with("\r\n");
+        if before_ok && after_ok {
+            return tail.strip_prefix("\r\n").or_else(|| tail.strip_prefix('\n')).unwrap_or(tail);
+        }
+    }
+    text
+}
+
 fn draw_reader(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
     let t = st.theme.clone();
     let size = st.cfg.editor_font_size;
-    let text = st.editor_text.clone();
+    let raw_text = st.editor_text.clone();
+    let text = strip_yaml_frontmatter(&raw_text);
     let active_path = st.active_note.clone();
 
     d2d.push_clip(body_r.x - 4.0, body_r.y - 4.0, body_r.w + 8.0, body_r.h + 8.0);
     let mut y = body_r.y - st.editor_scroll;
     let start_y = y;
+    let mut in_code_block = false;
+    let mut callout_title: Option<String> = None;
 
     for raw in text.lines() {
         let line = raw.trim_end();
+        if line.trim_start().starts_with("```") {
+            in_code_block = !in_code_block;
+            y += 6.0;
+            continue;
+        }
+        if in_code_block {
+            let lh = size * 1.38;
+            d2d.fill_rect(body_r.x, y, body_r.w, lh + 4.0, t.control_bg.with_alpha(0.75));
+            d2d.draw_ui_text(line, body_r.x + 10.0, y + 2.0, body_r.w - 20.0, lh, (size - 1.5).max(11.0), t.artist_text, false, TextAlign::Left, true);
+            y += lh + 4.0;
+            continue;
+        }
+        // Callout header: `> [!NOTE] Optional title`
+        if let Some(after_q) = line.strip_prefix("> [!") {
+            if let Some(end) = after_q.find(']') {
+                let kind_tag = after_q[..end].trim().to_ascii_uppercase();
+                let custom = after_q[end + 1..].trim();
+                let title = if custom.is_empty() { kind_tag } else { custom.to_string() };
+                callout_title = Some(title.clone());
+                let ch = size + 10.0;
+                d2d.fill_rect(body_r.x, y, body_r.w, ch, t.control_bg);
+                d2d.fill_rect(body_r.x, y, 3.0, ch, t.settings_accent.with_alpha(0.85));
+                d2d.draw_ui_text(&title, body_r.x + 12.0, y, body_r.w - 20.0, ch, (size - 1.0).max(11.5), t.title_text, true, TextAlign::Left, true);
+                y += ch;
+                continue;
+            }
+        }
+        if callout_title.is_some() {
+            if let Some(cbody) = line.strip_prefix("> ") {
+                let ch = size * 1.48;
+                d2d.fill_rect(body_r.x, y, body_r.w, ch, t.control_bg.with_alpha(0.68));
+                d2d.fill_rect(body_r.x, y, 3.0, ch, t.settings_accent.with_alpha(0.85));
+                d2d.draw_text(cbody, body_r.x + 12.0, y + 2.0, body_r.w - 22.0, ch, (size - 0.5).max(11.5), t.text_bright, false, TextAlign::Left, false);
+                y += ch;
+                continue;
+            } else {
+                callout_title = None;
+                y += 6.0;
+            }
+        }
         if line.trim().is_empty() || line.trim().starts_with("<!--") {
             y += size * 0.72;
             continue;
@@ -634,7 +720,12 @@ fn draw_reader(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
 
     let total_h = (y - start_y) + 40.0;
     st.editor_max_scroll = (total_h - body_r.h).max(0.0);
-    st.editor_scroll = st.editor_scroll.clamp(0.0, st.editor_max_scroll);
+    if st.flow.scroll_to_end {
+        st.flow.scroll_to_end = false;
+        st.editor_scroll = st.editor_max_scroll;
+    } else {
+        st.editor_scroll = st.editor_scroll.clamp(0.0, st.editor_max_scroll);
+    }
     d2d.pop_clip();
 }
 

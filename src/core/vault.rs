@@ -447,7 +447,7 @@ impl Vault {
         let ch1 = format!(
             "Every book starts with a quiet first page.\n\n\
             Use **bold**, *italic*, or ==highlight== to mark lines that matter, and connect related notes with [[{today}]] or [[the-night-platform]].\n\n\
-            > Stored as plain Markdown so any editor or Obsidian vault can read it directly.\n"
+            > Stored as plain Markdown so any text editor can read it directly.\n"
         );
         let ch2 = "Notes on late-night projects, ideas, and tools built along the way.\n\n\
             Link back to [[01-beginnings]] anytime.\n";
@@ -529,7 +529,7 @@ impl Vault {
         self.scan_md_dir(&self.root.join("scripts"), NoteKind::Script, "scripts", "Scripts", book_keys);
         self.scan_md_dir(&self.root.join("documents"), NoteKind::Document, "documents", "Documents", book_keys);
 
-        // Root-level Markdown files (supports opening an existing Obsidian vault directly).
+        // Root-level Markdown files (supports opening an existing Markdown folder directly).
         if let Ok(rd) = fs::read_dir(&self.root) {
             let mut root_files: Vec<PathBuf> = rd
                 .flatten()

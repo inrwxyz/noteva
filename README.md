@@ -6,7 +6,7 @@ Built with Rust, Win32, Direct2D, and DirectWrite.
 
 ## What It Does
 
-- **Markdown Vault:** Stores notes as plain `.md` files in `Documents\Noteva` (`books/`, `journal/`, `stories/`, `scripts/`, `documents/`), readable by any Markdown editor or Obsidian vault. Deleted items move to recoverable `.trash/`.
+- **Markdown Vault:** Stores notes as plain `.md` files in `Documents\Noteva` (`books/`, `journal/`, `stories/`, `scripts/`, `documents/`), readable by any Markdown editor. Deleted items move to recoverable `.trash/`.
 - **Books & Inline Editing:** Write and Read modes with inline top-left chapter renaming, `<` / `>` chapter navigation, word goals, `Done` / `Draft` markers, document outline, smart list continuation, optional templates, Windows built-in spellcheck, IME composition, and RTL text direction.
 - **Image Attachments:** Attach or drag-and-drop PNG/JPG/WEBP/BMP images directly into the editor to pin `![[filename]]` tags on a line with scroll-linked side-panel previews.
 - **Whiteboard & Graph:** Sketch canvas with Pen, partial Eraser, Line, Box, 6 color swatches, and Undo/Redo, plus a clickable `[[wikilink]]` Connectors Graph.

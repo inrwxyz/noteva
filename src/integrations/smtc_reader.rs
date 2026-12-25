@@ -89,13 +89,17 @@ impl SmtcReader {
 fn pick_session(
     mgr: &GlobalSystemMediaTransportControlsSessionManager,
 ) -> Option<GlobalSystemMediaTransportControlsSession> {
+    // Prefer any currently playing media session before falling back to the system default.
     if let Ok(sessions) = mgr.GetSessions() {
         let count = sessions.Size().unwrap_or(0);
-        // Prefer FOLIO whenever it has an active session.
         for i in 0..count {
             if let Ok(s) = sessions.GetAt(i) {
-                let id = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-                if id.to_ascii_lowercase().contains("folio") {
+                let is_playing = s
+                    .GetPlaybackInfo()
+                    .and_then(|pi| pi.PlaybackStatus())
+                    .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                    .unwrap_or(false);
+                if is_playing {
                     return Some(s);
                 }
             }

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) fn preload_covers(d2d: &D2d, st: &mut AppState) {
+pub fn preload_covers(d2d: &D2d, st: &mut AppState) {
     st.cover_cache.clear();
     st.cover_ambient.clear();
     for b in &st.vault.books {
@@ -98,7 +98,7 @@ pub(crate) fn open_note(ctx: &mut AppCtx, path: PathBuf) {
     sync_discord(ctx);
 }
 
-pub(crate) fn exit_cleanup(boxed: &mut AppCtx) {
+pub fn exit_cleanup(boxed: &mut AppCtx) {
     // Clear and close Discord RPC immediately before optional exit sync runs.
     boxed.st.discord.shutdown();
     if boxed.st.editor_dirty {
@@ -148,7 +148,7 @@ pub(crate) fn exit_cleanup(boxed: &mut AppCtx) {
     boxed.st.cfg.save();
 }
 
-pub(crate) fn sync_discord(ctx: &mut AppCtx) {
+pub fn sync_discord(ctx: &mut AppCtx) {
     if !ctx.st.cfg.discord_rpc_enabled || ctx.st.locked {
         if !ctx.st.last_rpc_key.is_empty() {
             ctx.st.discord.clear();

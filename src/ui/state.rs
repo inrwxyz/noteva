@@ -1,4 +1,4 @@
-use crate::core::config::{AppConfig, BgStyle, BuddyStyle};
+use crate::core::config::{AppConfig, BgStyle, BuddyStyle, FlowFeedbackStyle};
 use crate::core::sync::{GitHubProbe, SyncStatus, SyncWorker};
 use crate::core::vault::Vault;
 use crate::integrations::discord_rpc::{DiscordRpc, RpcMode};
@@ -108,6 +108,7 @@ pub enum SettingsTab {
 pub enum InputFocus {
     None,
     Editor,
+    FlowChat,
     TitleEdit,
     ModalText,
     LockPass,
@@ -190,6 +191,11 @@ pub enum HitAction {
     OpenNoteMenu(PathBuf, f32, f32),
 
     SetEditorMode(EditorMode),
+    ToggleChatMode,
+    FocusFlowInput,
+    FlowSubmit,
+    FlowInsertPrefix(&'static str),
+    FlowInsertDate,
     SetSideTab(SideTab),
     FormatBold,
     FormatItalic,
@@ -234,6 +240,10 @@ pub enum HitAction {
     ToggleTemplates,
     ToggleChapterProgress,
     AdjWordGoal(i32),
+    ToggleFlowEnabled,
+    SetFlowStyle(FlowFeedbackStyle),
+    SetFlowSpeed(u32),
+    SetFlowFade(u32),
     ToggleSmtcEnabled,
     ToggleBuddyEnabled,
     SetBuddyStyle(BuddyStyle),
@@ -307,6 +317,7 @@ pub struct AppState {
     pub active_ghost: Option<&'static str>,
     pub title_edit_text: String,
     pub title_edit_rect: Rect,
+    pub flow: crate::ui::flow_mode::FlowState,
 
     // Scrolls
     pub scroll_list: f32,
@@ -465,7 +476,7 @@ impl AppState {
     pub fn is_writing_active(&self) -> bool {
         !self.locked
             && self.view == View::Write
-            && self.editor_mode == EditorMode::Write
+            && (self.editor_mode == EditorMode::Write || self.flow.active)
             && self
                 .last_edit_at
                 .map(|t| t.elapsed() < Duration::from_millis(1800))

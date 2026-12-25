@@ -191,7 +191,7 @@ fn make_light(
 }
 
 pub const THEME_NAMES: &[&str] = &[
-    "Nocturne", "Carbon", "Charcoal", "Obsidian", "Slate", "Abyss", "Indigo",
+    "Nocturne", "Carbon", "Charcoal", "Onyx", "Slate", "Abyss", "Indigo",
     "Espresso", "Forest", "Plum", "Nordic", "Graphite", "Sand", "Paper",
 ];
 
@@ -214,6 +214,114 @@ pub fn get_theme(name: &str) -> Theme {
         "Graphite" => make_dark("Graphite", (28, 29, 32), (37, 39, 43), (32, 34, 38), (218, 222, 228), (168, 176, 192), (186, 202, 132), (146, 192, 226)),
         "Sand" => make_light("Sand", (232, 226, 216), (242, 238, 230), (236, 231, 222), (28, 114, 122), (128, 66, 124), (82, 116, 42), (28, 114, 122)),
         "Paper" => make_light("Paper", (234, 236, 240), (246, 247, 249), (240, 242, 245), (26, 98, 184), (122, 68, 158), (74, 118, 42), (26, 98, 184)),
-        _ => make_dark("Obsidian", (6, 6, 8), (11, 11, 14), (8, 8, 10), (232, 196, 132), (176, 166, 156), (168, 204, 138), (232, 196, 132)),
+        _ => Theme {
+            // Layered matte-metallic dark graphite surface hierarchy with crisp hairlines.
+            name: "Onyx",
+            is_light: false,
+            top_bg: Rgba::rgb(13, 14, 17),
+            main_bg: Rgba::rgb(18, 19, 23),
+            side_bg: Rgba::rgb(15, 16, 20),
+            bottom_bg: Rgba::rgb(13, 14, 17),
+            rail_bg: Rgba::rgb(11, 12, 15),
+            border_focus: Rgba::rgb(82, 88, 102),
+            divider: Rgba::rgb(34, 37, 44),
+            title_text: Rgba::rgb(232, 236, 242),
+            artist_text: Rgba::rgb(148, 156, 172),
+            text_bright: Rgba::rgb(228, 231, 236),
+            text_muted: Rgba::rgb(146, 152, 164),
+            text_dim: Rgba::rgb(96, 102, 114),
+            playing_time: Rgba::rgb(166, 182, 204),
+            playing_row_bg: Rgba::rgba(196, 210, 235, 18),
+            hover_row_bg: Rgba::rgba(196, 210, 235, 10),
+            control_bg: Rgba::rgb(26, 28, 34),
+            control_hover: Rgba::rgb(38, 41, 49),
+            control_active: Rgba::rgb(46, 50, 60),
+            settings_accent: Rgba::rgb(132, 172, 224),
+            vis_bar: Rgba::rgb(186, 194, 208),
+        },
+    }
+}
+
+impl Theme {
+    pub fn code_bg(&self) -> Rgba {
+        if self.is_light {
+            Rgba::rgba(18, 24, 36, 16)
+        } else {
+            Rgba::rgb(13, 14, 18)
+        }
+    }
+
+    pub fn card_bg(&self) -> Rgba {
+        if self.is_light {
+            Rgba::rgba(255, 255, 255, 185)
+        } else {
+            Rgba::rgb(22, 24, 29)
+        }
+    }
+
+    pub fn tag_color(&self, seed: usize) -> Rgba {
+        if self.is_light {
+            const LIGHT: [Rgba; 6] = [
+                Rgba::rgb(38, 102, 178),
+                Rgba::rgb(112, 68, 168),
+                Rgba::rgb(28, 128, 114),
+                Rgba::rgb(176, 98, 28),
+                Rgba::rgb(166, 58, 96),
+                Rgba::rgb(78, 124, 48),
+            ];
+            LIGHT[seed % LIGHT.len()]
+        } else {
+            const DARK: [Rgba; 6] = [
+                Rgba::rgb(122, 178, 244),
+                Rgba::rgb(178, 144, 242),
+                Rgba::rgb(98, 202, 188),
+                Rgba::rgb(232, 176, 104),
+                Rgba::rgb(228, 128, 162),
+                Rgba::rgb(148, 204, 128),
+            ];
+            DARK[seed % DARK.len()]
+        }
+    }
+
+    pub fn inline_color(&self, name: &str) -> Rgba {
+        let low = name.trim().to_ascii_lowercase();
+        match (self.is_light, low.as_str()) {
+            (false, "blue") => Rgba::rgb(116, 176, 248),
+            (false, "teal" | "cyan") => Rgba::rgb(96, 206, 202),
+            (false, "green") => Rgba::rgb(128, 208, 142),
+            (false, "amber" | "yellow" | "orange") => Rgba::rgb(236, 182, 98),
+            (false, "rose" | "pink" | "red") => Rgba::rgb(236, 124, 142),
+            (false, "purple" | "violet") => Rgba::rgb(184, 148, 246),
+            (true, "blue") => Rgba::rgb(28, 96, 182),
+            (true, "teal" | "cyan") => Rgba::rgb(22, 126, 122),
+            (true, "green") => Rgba::rgb(42, 128, 62),
+            (true, "amber" | "yellow" | "orange") => Rgba::rgb(168, 98, 18),
+            (true, "rose" | "pink" | "red") => Rgba::rgb(174, 48, 72),
+            (true, "purple" | "violet") => Rgba::rgb(108, 64, 168),
+            _ => self.title_text,
+        }
+    }
+
+    pub fn callout_accent(&self, kind: &crate::core::markdown::CalloutKind) -> Rgba {
+        use crate::core::markdown::CalloutKind;
+        if self.is_light {
+            match kind {
+                CalloutKind::Note => Rgba::rgb(32, 102, 186),
+                CalloutKind::Tip => Rgba::rgb(26, 132, 114),
+                CalloutKind::Important => Rgba::rgb(118, 66, 178),
+                CalloutKind::Warning => Rgba::rgb(184, 108, 18),
+                CalloutKind::Caution => Rgba::rgb(182, 52, 62),
+                CalloutKind::Custom(_) => self.settings_accent,
+            }
+        } else {
+            match kind {
+                CalloutKind::Note => Rgba::rgb(104, 168, 242),
+                CalloutKind::Tip => Rgba::rgb(82, 198, 176),
+                CalloutKind::Important => Rgba::rgb(178, 138, 242),
+                CalloutKind::Warning => Rgba::rgb(236, 178, 86),
+                CalloutKind::Caution => Rgba::rgb(232, 104, 112),
+                CalloutKind::Custom(_) => self.settings_accent,
+            }
+        }
     }
 }

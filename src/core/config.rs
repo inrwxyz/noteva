@@ -85,6 +85,14 @@ pub enum BuddyStyle {
     Bounce,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FlowFeedbackStyle {
+    Pulse,
+    Quotes,
+    Nudges,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -105,6 +113,10 @@ pub struct AppConfig {
     pub templates_enabled: bool,
     pub show_chapter_progress: bool,
     pub book_word_goal: usize,
+    pub flow_enabled: bool,
+    pub flow_style: FlowFeedbackStyle,
+    pub flow_speed_ms: u32,
+    pub flow_fade_ms: u32,
     pub auto_lock_minutes: u32,
     pub gdrive_backup_dir: Option<PathBuf>,
     pub github_sync_enabled: bool,
@@ -125,7 +137,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             vault_dir: default_vault_dir(),
-            theme_name: "Obsidian".to_string(),
+            theme_name: "Onyx".to_string(),
             bg_style: BgStyle::Standard,
             font_family: "Georgia".to_string(),
             editor_font_size: 15.0,
@@ -141,6 +153,10 @@ impl Default for AppConfig {
             templates_enabled: true,
             show_chapter_progress: true,
             book_word_goal: 500,
+            flow_enabled: true,
+            flow_style: FlowFeedbackStyle::Nudges,
+            flow_speed_ms: 650,
+            flow_fade_ms: 3200,
             auto_lock_minutes: 15,
             gdrive_backup_dir: None,
             github_sync_enabled: false,
@@ -166,6 +182,9 @@ impl AppConfig {
         if let Ok(raw) = fs::read_to_string(&path) {
             let clean = raw.trim_start_matches('\u{feff}');
             if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(clean) {
+                if !crate::ui::theme::THEME_NAMES.iter().any(|n| *n == cfg.theme_name) {
+                    cfg.theme_name = "Onyx".to_string();
+                }
                 cfg.editor_font_size = cfg.editor_font_size.clamp(12.0, 24.0);
                 cfg.ui_scale = cfg.ui_scale.clamp(0.85, 1.35);
                 cfg.book_word_goal = cfg.book_word_goal.clamp(50, 50_000);

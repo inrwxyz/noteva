@@ -181,7 +181,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
     let writing = st.is_writing_active();
 
     if st.cfg.smtc_enabled && playing {
-        // Match FOLIO's sleek 36-bar top-bar spectrum (display-only, hidden when idle/paused).
+        // 36-bar top-bar spectrum (display-only, hidden when idle/paused).
         let bars = st.spec_bars.len();
         let pitch = 2.8_f32;
         let bw = 1.25_f32;

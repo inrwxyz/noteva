@@ -153,7 +153,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 return LRESULT(0);
             }
             if !ctx.st.locked && ctx.st.modal.is_none() {
-                if ctx.st.view == View::Write && ctx.st.editor_mode == EditorMode::Write && ctx.st.editor_rect.contains(x, y) {
+                if ctx.st.view == View::Write && !ctx.st.flow.active && ctx.st.editor_mode == EditorMode::Write && ctx.st.editor_rect.contains(x, y) {
                     let pos = hit_test_editor(&mut ctx.d2d, &ctx.st, x, y);
                     ctx.st.caret = pos;
                     ctx.st.sel_anchor = pos;
@@ -336,6 +336,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.modal_error.clear();
                     } else if ctx.st.input_focus == InputFocus::TitleEdit {
                         ctx.st.title_edit_text.push_str(&committed.replace(['\r', '\n'], ""));
+                    } else if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
+                        ctx.st.flow.draft.push_str(&committed);
                     } else if ctx.st.view == View::Write && ctx.st.editor_mode == EditorMode::Write && ctx.st.input_focus == InputFocus::Editor {
                         replace_selection(ctx, &committed);
                     }
@@ -391,6 +393,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.cfg.github_account.push(ch);
                         ctx.st.cfg.save();
                     }
+                } else if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
+                    ctx.st.flow.draft.push(ch);
                 } else if ctx.st.view == View::Write && ctx.st.editor_mode == EditorMode::Write && ctx.st.input_focus == InputFocus::Editor {
                     replace_selection(ctx, &ch.to_string());
                 }
@@ -503,6 +507,24 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.cfg.save();
                     }
                 }
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
+            if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
+                if vk == VK_BACK.0 {
+                    ctx.st.flow.draft.pop();
+                } else if vk == VK_RETURN.0 {
+                    if shift {
+                        ctx.st.flow.draft.push('\n');
+                    } else {
+                        submit_flow_draft(ctx);
+                    }
+                } else if ctrl && vk == VK_V.0 {
+                    if let Some(s) = get_clipboard_text(hwnd) {
+                        ctx.st.flow.draft.push_str(&s.replace("\r\n", "\n").replace('\r', "\n"));
+                    }
+                }
+                ctx.st.caret_blink_at = Instant::now();
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
@@ -643,6 +665,21 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             LRESULT(0)
         }
         WM_TIMER => {
+            if wparam.0 == FLOW_TIMER_ID {
+                let speed = ctx.st.cfg.flow_speed_ms.max(300);
+                let fade = ctx.st.cfg.flow_fade_ms.max(1200);
+                if ctx.st.flow.pending_entry.is_some() && !ctx.st.flow.is_thinking(speed) {
+                    flush_pending_flow(ctx);
+                }
+                if !ctx.st.flow.is_animating(speed, fade) {
+                    ctx.st.flow.thinking_started = None;
+                    ctx.st.flow.quote_started = None;
+                    ctx.st.flow.quote_text = "";
+                    let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, FLOW_TIMER_ID);
+                }
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
             let mut dirty = false;
             // Poll off-thread password unlock result so Argon2 never blocks the UI thread.
             if let Some(rx) = ctx.st.auth_rx.take() {
@@ -717,7 +754,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             }
             if ctx.st.cfg.smtc_enabled && ctx.st.media.playing {
                 ctx.st.spec_phase += 0.15;
-                // Generate multi-peak organic bands matching FOLIO's calm spectrum shape.
+                // Generate multi-peak organic bands for a calm top-bar spectrum.
                 let mut raw = [0.0f32; SPEC_BINS];
                 let ph = ctx.st.spec_phase;
                 for i in 0..SPEC_BINS {

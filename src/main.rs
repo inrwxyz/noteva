@@ -1,23 +1,21 @@
 #![windows_subsystem = "windows"]
 
-mod app;
-mod core;
-mod integrations;
-mod ui;
-
-use crate::app::{apply_window_attrs, exit_cleanup, load_app_icon, preload_covers, sync_discord, wnd_proc, AppCtx, APP_PTR, TIMER_ID};
-use crate::core::config::AppConfig;
-use crate::core::sync::{GitHubProbe, SyncStatus, SyncWorker};
-use crate::core::vault::Vault;
-use crate::integrations::discord_rpc::{now_unix_s, DiscordRpc};
-use crate::integrations::smtc_reader::{MediaSnapshot, SmtcReader};
-use crate::integrations::spellcheck::SpellChecker;
-use crate::ui::d2d::D2d;
-use crate::ui::state::{
+use noteva::app::{
+    apply_window_attrs, exit_cleanup, load_app_icon, preload_covers, sync_discord, wnd_proc,
+    AppCtx, APP_PTR, TIMER_ID,
+};
+use noteva::core::config::AppConfig;
+use noteva::core::sync::{GitHubProbe, SyncStatus, SyncWorker};
+use noteva::core::vault::Vault;
+use noteva::integrations::discord_rpc::{now_unix_s, DiscordRpc};
+use noteva::integrations::smtc_reader::{MediaSnapshot, SmtcReader};
+use noteva::integrations::spellcheck::SpellChecker;
+use noteva::ui::d2d::D2d;
+use noteva::ui::state::{
     AppState, BoardMode, BoardTool, EditorMode, GraphScope, InputFocus, Rect, SettingsTab, SideTab,
     View, SPEC_BINS,
 };
-use crate::ui::theme::get_theme;
+use noteva::ui::theme::get_theme;
 use std::collections::HashMap;
 use std::time::Instant;
 use windows::core::w;
@@ -134,6 +132,7 @@ fn main() {
             active_ghost: None,
             title_edit_text: String::new(),
             title_edit_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+            flow: noteva::ui::flow_mode::FlowState::default(),
             scroll_list: 0.0,
             scroll_settings: 0.0,
             settings_max_scroll: 0.0,

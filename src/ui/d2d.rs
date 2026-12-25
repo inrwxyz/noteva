@@ -14,7 +14,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_BRUSH_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
@@ -29,10 +30,12 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
-    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-    WICDecodeMetadataCacheOnLoad,
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
+    GUID_WICPixelFormat32bppPBGRA, IWICBitmap, IWICImagingFactory, WICBitmapCacheOnLoad,
+    WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant,
+    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
 };
+use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
 fn wide_starts_rtl(wide: &[u16]) -> bool {
@@ -69,7 +72,9 @@ pub struct D2d {
     _d2d_factory: ID2D1Factory,
     pub dwrite: IDWriteFactory,
     wic: IWICImagingFactory,
-    pub rt: ID2D1HwndRenderTarget,
+    pub rt: ID2D1RenderTarget,
+    hwnd_rt: Option<ID2D1HwndRenderTarget>,
+    offscreen_bmp: Option<IWICBitmap>,
     pub brush: ID2D1SolidColorBrush,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
     pub font_family: &'static str,
@@ -96,11 +101,11 @@ impl D2d {
                 },
                 ..Default::default()
             };
-            let rt = d2d_factory
+            let hwnd_rt = d2d_factory
                 .CreateHwndRenderTarget(&rt_props, &hwnd_props)
                 .map_err(|e| format!("CreateHwndRenderTarget: {e}"))?;
-            let rt_base: ID2D1RenderTarget = rt.clone().into();
-            let brush = rt_base
+            let rt: ID2D1RenderTarget = hwnd_rt.clone().into();
+            let brush = rt
                 .CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, None)
                 .map_err(|e| format!("CreateSolidColorBrush: {e}"))?;
 
@@ -109,11 +114,112 @@ impl D2d {
                 dwrite,
                 wic,
                 rt,
+                hwnd_rt: Some(hwnd_rt),
+                offscreen_bmp: None,
                 brush,
                 formats: HashMap::new(),
                 font_family: "Georgia",
             })
         }
+    }
+
+    /// Creates a software-rendered offscreen WIC render target for deterministic UI captures.
+    pub fn new_offscreen(w: u32, h: u32) -> Result<Self, String> {
+        unsafe {
+            let d2d_factory: ID2D1Factory =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+                    .map_err(|e| format!("D2D1CreateFactory: {e}"))?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+                .map_err(|e| format!("DWriteCreateFactory: {e}"))?;
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| format!("WIC factory: {e}"))?;
+            let bmp = wic
+                .CreateBitmap(w.max(1), h.max(1), &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)
+                .map_err(|e| format!("WIC CreateBitmap: {e}"))?;
+            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            };
+            let rt = d2d_factory
+                .CreateWicBitmapRenderTarget(&bmp, &rt_props)
+                .map_err(|e| format!("CreateWicBitmapRenderTarget: {e}"))?;
+            let brush = rt
+                .CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, None)
+                .map_err(|e| format!("CreateSolidColorBrush: {e}"))?;
+            Ok(Self {
+                _d2d_factory: d2d_factory,
+                dwrite,
+                wic,
+                rt,
+                hwnd_rt: None,
+                offscreen_bmp: Some(bmp),
+                brush,
+                formats: HashMap::new(),
+                font_family: "Georgia",
+            })
+        }
+    }
+
+    pub fn read_offscreen_bgra(&self) -> Result<(u32, u32, Vec<u8>), String> {
+        let bmp = self.offscreen_bmp.as_ref().ok_or("Not an offscreen render target")?;
+        unsafe {
+            let mut w = 0u32;
+            let mut h = 0u32;
+            bmp.GetSize(&mut w, &mut h).map_err(|e| format!("GetSize: {e}"))?;
+            let stride = w * 4;
+            let mut pixels = vec![0u8; (stride * h) as usize];
+            bmp.CopyPixels(std::ptr::null(), stride, &mut pixels)
+                .map_err(|e| format!("CopyPixels: {e}"))?;
+            Ok((w, h, pixels))
+        }
+    }
+
+    pub fn write_bgra_png(&self, path: &std::path::Path, w: u32, h: u32, bgra: &[u8]) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        unsafe {
+            let stream = self.wic.CreateStream().map_err(|e| format!("CreateStream: {e}"))?;
+            let wide = HSTRING::from(path.to_string_lossy().as_ref());
+            stream
+                .InitializeFromFilename(&wide, GENERIC_WRITE.0)
+                .map_err(|e| format!("InitializeFromFilename: {e}"))?;
+            let encoder = self
+                .wic
+                .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
+                .map_err(|e| format!("CreateEncoder: {e}"))?;
+            encoder
+                .Initialize(&stream, WICBitmapEncoderNoCache)
+                .map_err(|e| format!("encoder.Initialize: {e}"))?;
+            let mut frame = None;
+            encoder
+                .CreateNewFrame(&mut frame, std::ptr::null_mut())
+                .map_err(|e| format!("CreateNewFrame: {e}"))?;
+            let frame = frame.ok_or("Missing PNG frame")?;
+            frame.Initialize(None).map_err(|e| format!("frame.Initialize: {e}"))?;
+            frame.SetSize(w, h).map_err(|e| format!("frame.SetSize: {e}"))?;
+            let mut fmt = GUID_WICPixelFormat32bppBGRA;
+            frame.SetPixelFormat(&mut fmt).map_err(|e| format!("frame.SetPixelFormat: {e}"))?;
+            frame
+                .WritePixels(h, w * 4, bgra)
+                .map_err(|e| format!("frame.WritePixels: {e}"))?;
+            frame.Commit().map_err(|e| format!("frame.Commit: {e}"))?;
+            encoder.Commit().map_err(|e| format!("encoder.Commit: {e}"))?;
+            Ok(())
+        }
+    }
+
+    pub fn save_offscreen_png(&self, path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), String> {
+        let (w, h, pixels) = self.read_offscreen_bgra()?;
+        self.write_bgra_png(path, w, h, &pixels)?;
+        Ok((w, h, pixels))
     }
 
     pub fn set_font_family(&mut self, name: &str) {
@@ -149,11 +255,13 @@ impl D2d {
     }
 
     pub fn resize(&self, w: u32, h: u32) {
-        unsafe {
-            let _ = self.rt.Resize(&D2D_SIZE_U {
-                width: w.max(1),
-                height: h.max(1),
-            });
+        if let Some(ref hrt) = self.hwnd_rt {
+            unsafe {
+                let _ = hrt.Resize(&D2D_SIZE_U {
+                    width: w.max(1),
+                    height: h.max(1),
+                });
+            }
         }
     }
 

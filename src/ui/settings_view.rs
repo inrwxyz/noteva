@@ -1,4 +1,4 @@
-use crate::core::config::{BgStyle, BuddyStyle};
+use crate::core::config::{BgStyle, BuddyStyle, FlowFeedbackStyle};
 use crate::core::sync::SyncStatus;
 use crate::integrations::discord_rpc::RpcMode;
 use crate::ui::d2d::{D2d, TextAlign};
@@ -175,7 +175,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let content_h: f32 = match st.settings_tab {
         SettingsTab::Appearance => 520.0,
         SettingsTab::Typography => 280.0,
-        SettingsTab::Writing => 390.0,
+        SettingsTab::Writing => 590.0,
         SettingsTab::Vault => 290.0 + trash_items.len() as f32 * 34.0,
         SettingsTab::MusicSync => 370.0,
         SettingsTab::Discord => 340.0,
@@ -338,6 +338,58 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             d2d.draw_ui_text("+", p_r.x, p_r.y, p_r.w, p_r.h, 14.0, t.text_bright, true, TextAlign::Center, true);
             push_clipped(st, clip, m_r, HitAction::AdjWordGoal(-100));
             push_clipped(st, clip, p_r, HitAction::AdjWordGoal(100));
+            y += 46.0;
+
+            draw_toggle(
+                d2d,
+                st,
+                clip,
+                cx,
+                y,
+                cw,
+                "Chat / Flow Mode",
+                "Show Chat input mode in editor toolbar (auto-formats entries offline)",
+                st.cfg.flow_enabled,
+                HitAction::ToggleFlowEnabled,
+            );
+            y += 48.0;
+            d2d.draw_ui_text("Flow feedback style", cx, y, cw, 18.0, 11.2, t.text_muted, false, TextAlign::Left, true);
+            y += 22.0;
+            let sw = (cw - 16.0) / 3.0;
+            for (i, (fs, flbl)) in [
+                (FlowFeedbackStyle::Pulse, "Pulse Only"),
+                (FlowFeedbackStyle::Quotes, "Quotes"),
+                (FlowFeedbackStyle::Nudges, "Micro-Nudges"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let r = Rect::new(cx + i as f32 * (sw + 8.0), y, sw, 26.0);
+                let act = st.cfg.flow_style == *fs;
+                d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if act { t.control_active } else { t.control_bg });
+                d2d.draw_ui_text(flbl, r.x, r.y, r.w, r.h, 10.8, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Center, true);
+                push_clipped(st, clip, r, HitAction::SetFlowStyle(*fs));
+            }
+            y += 36.0;
+            d2d.draw_ui_text("Thinking pulse speed", cx, y, cw, 18.0, 11.2, t.text_muted, false, TextAlign::Left, true);
+            y += 22.0;
+            for (i, (ms, mlbl)) in [(420u32, "Fast"), (650u32, "Normal"), (900u32, "Calm")].iter().enumerate() {
+                let r = Rect::new(cx + i as f32 * (sw + 8.0), y, sw, 26.0);
+                let act = st.cfg.flow_speed_ms == *ms;
+                d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if act { t.control_active } else { t.control_bg });
+                d2d.draw_ui_text(mlbl, r.x, r.y, r.w, r.h, 10.8, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Center, true);
+                push_clipped(st, clip, r, HitAction::SetFlowSpeed(*ms));
+            }
+            y += 36.0;
+            d2d.draw_ui_text("Side cue fade duration", cx, y, cw, 18.0, 11.2, t.text_muted, false, TextAlign::Left, true);
+            y += 22.0;
+            for (i, (ms, mlbl)) in [(2000u32, "2s"), (3200u32, "3.2s"), (5000u32, "5s")].iter().enumerate() {
+                let r = Rect::new(cx + i as f32 * (sw + 8.0), y, sw, 26.0);
+                let act = st.cfg.flow_fade_ms == *ms;
+                d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if act { t.control_active } else { t.control_bg });
+                d2d.draw_ui_text(mlbl, r.x, r.y, r.w, r.h, 10.8, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Center, true);
+                push_clipped(st, clip, r, HitAction::SetFlowFade(*ms));
+            }
         }
         SettingsTab::Vault => {
             d2d.draw_text("Vault & Trash", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
@@ -390,7 +442,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         SettingsTab::MusicSync => {
             d2d.draw_text("Music Sync", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
             y += 36.0;
-            draw_toggle(d2d, st, clip, cx, y, cw, "Top-bar SMTC beat indicator", "Sync playback state with FOLIO or active Windows media session", st.cfg.smtc_enabled, HitAction::ToggleSmtcEnabled);
+            draw_toggle(d2d, st, clip, cx, y, cw, "Top-bar SMTC beat indicator", "Sync playback state with the active Windows media session", st.cfg.smtc_enabled, HitAction::ToggleSmtcEnabled);
             y += 50.0;
             draw_toggle(d2d, st, clip, cx, y, cw, "Companion headphone mode", "Show dancing headphones in the single companion slot when music plays", st.cfg.buddy_enabled, HitAction::ToggleBuddyEnabled);
             y += 50.0;

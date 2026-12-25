@@ -11,15 +11,13 @@ pub(crate) use actions::*;
 pub(crate) use editor_input::*;
 #[allow(unused_imports)]
 pub(crate) use modals::*;
-#[allow(unused_imports)]
-pub(crate) use notes_ops::*;
-#[allow(unused_imports)]
-pub(crate) use overlays::*;
-#[allow(unused_imports)]
-pub(crate) use wndproc::*;
+pub use notes_ops::{exit_cleanup, preload_covers, sync_discord};
+pub(crate) use notes_ops::{lock_all_and_zeroize, open_note, save_active};
+pub use wndproc::wnd_proc;
 
 #[allow(unused_imports)]
-pub(crate) use crate::core::config::{AppConfig, BgStyle};
+pub(crate) use overlays::*;
+pub(crate) use crate::core::config::BgStyle;
 pub(crate) use crate::core::crypto::{
     export_encrypted_backup, hash_passphrase, restore_encrypted_backup, verify_passphrase,
 };
@@ -76,7 +74,8 @@ pub(crate) use windows::Win32::UI::WindowsAndMessaging::{
 };
 pub(crate) use zeroize::Zeroizing;
 
-pub(crate) const TIMER_ID: usize = 1;
+pub const TIMER_ID: usize = 1;
+pub(crate) const FLOW_TIMER_ID: usize = 2;
 pub(crate) const CF_UNICODETEXT: u32 = 13;
 pub(crate) const BOTTOM_BAR_H: f32 = 28.0;
 
@@ -129,7 +128,7 @@ pub(crate) fn open_folder_in_explorer(path: &std::path::Path) {
     }
 }
 
-pub(crate) fn apply_window_attrs(hwnd: HWND, rounded: bool) {
+pub fn apply_window_attrs(hwnd: HWND, rounded: bool) {
     let pref = if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
     let disable_transitions: i32 = 0;
     unsafe {

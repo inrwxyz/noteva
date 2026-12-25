@@ -122,51 +122,97 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     }
     y += card_h + 24.0;
 
-    // Recent pages list with ⋮ menu
-    d2d.draw_ui_text("Recent Notes", area.x + pad, y, cw, 18.0, 11.5, t.text_dim, true, TextAlign::Left, true);
-    y += 22.0;
-    let notes = st.vault.notes.clone();
-    for (i, n) in notes.iter().take(10).enumerate() {
-        if y + 36.0 > area.y + area.h - 10.0 {
-            break;
-        }
-        let rr = Rect::new(area.x + pad - 6.0, y, cw + 12.0, 34.0);
-        if st.is_hovered(rr) {
-            d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
-        }
-        d2d.draw_ui_text(&format!("{}", i + 1), rr.x + 6.0, rr.y, 24.0, rr.h, 11.0, t.text_dim, false, TextAlign::Left, true);
-        let title_x = rr.x + 32.0;
-        if n.encrypted {
-            let locked = !st.is_book_unlocked(&n.book_slug);
-            d2d.draw_lock_icon(title_x + 4.0, rr.y + 11.0, locked, if locked { t.title_text } else { t.artist_text });
-        }
-        let tx = if n.encrypted { title_x + 14.0 } else { title_x };
-        d2d.draw_text(&n.title, tx, rr.y + 3.0, rr.w - 178.0, 16.0, 12.5, t.title_text, false, TextAlign::Left, true);
-        let meta_lbl = if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
-            format!("{} · Encrypted", n.book_title)
-        } else if n.done {
-            format!("{} · {} words · Done", n.book_title, n.word_count)
-        } else {
-            format!("{} · {} words", n.book_title, n.word_count)
-        };
-        d2d.draw_ui_text(&meta_lbl, tx, rr.y + 18.0, rr.w - 178.0, 13.0, 10.5, t.artist_text, false, TextAlign::Left, true);
-        d2d.draw_ui_text(&n.date, rr.x + rr.w - 122.0, rr.y, 86.0, rr.h, 11.0, t.playing_time, false, TextAlign::Right, true);
+    // Standalone Notes section (keeps stories, scripts, journal, and documents separate from book chapters)
+    let standalone_notes: Vec<_> = st
+        .vault
+        .notes
+        .iter()
+        .filter(|n| n.kind != crate::core::vault::NoteKind::BookChapter)
+        .take(5)
+        .cloned()
+        .collect();
+    let recent_notes: Vec<_> = st.vault.notes.iter().take(6).cloned().collect();
 
-        let dot_r = Rect::new(rr.x + rr.w - 28.0, rr.y + 7.0, 20.0, 20.0);
-        let row_hov = st.is_hovered(rr) || st.is_hovered(dot_r);
-        if st.is_hovered(dot_r) {
-            d2d.fill_rounded(dot_r.x, dot_r.y, dot_r.w, dot_r.h, 2.0, t.control_active);
+    if !standalone_notes.is_empty() {
+        d2d.draw_ui_text("Notes", area.x + pad, y, cw, 18.0, 11.5, t.text_dim, true, TextAlign::Left, true);
+        y += 22.0;
+        for n in &standalone_notes {
+            if y + 32.0 > area.y + area.h - 10.0 {
+                break;
+            }
+            let rr = Rect::new(area.x + pad - 6.0, y, cw + 12.0, 30.0);
+            if st.is_hovered(rr) {
+                d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
+            }
+            let kind_lbl = match n.kind {
+                crate::core::vault::NoteKind::Journal => "JRN",
+                crate::core::vault::NoteKind::Story => "STY",
+                crate::core::vault::NoteKind::Script => "SCR",
+                crate::core::vault::NoteKind::Document => "DOC",
+                _ => "NOTE",
+            };
+            d2d.fill_rounded(rr.x + 6.0, rr.y + 7.0, 34.0, 16.0, 2.0, t.control_bg);
+            d2d.draw_ui_text(kind_lbl, rr.x + 6.0, rr.y + 7.0, 34.0, 16.0, 8.5, t.text_dim, true, TextAlign::Center, true);
+            d2d.draw_text(&n.title, rr.x + 48.0, rr.y, rr.w - 178.0, rr.h, 12.0, t.title_text, false, TextAlign::Left, true);
+            d2d.draw_ui_text(&format!("{}w", n.word_count), rr.x + rr.w - 110.0, rr.y, 72.0, rr.h, 10.5, t.text_dim, false, TextAlign::Right, true);
+            let dot_r = Rect::new(rr.x + rr.w - 28.0, rr.y + 5.0, 20.0, 20.0);
+            if st.is_hovered(dot_r) {
+                d2d.fill_rounded(dot_r.x, dot_r.y, dot_r.w, dot_r.h, 2.0, t.control_active);
+            }
+            d2d.draw_dots_icon(dot_r.x + 10.0, dot_r.y + 10.0, if st.is_hovered(dot_r) { t.text_bright } else { t.text_dim.with_alpha(0.65) });
+            st.push_hit(Rect::new(rr.x, rr.y, rr.w - 32.0, rr.h), HitAction::OpenNote(n.path.clone()));
+            st.push_hit(dot_r, HitAction::OpenNoteMenu(n.path.clone(), dot_r.x + dot_r.w, dot_r.y + dot_r.h));
+            y += 32.0;
         }
-        let dot_col = if st.is_hovered(dot_r) {
-            t.text_bright
-        } else if row_hov {
-            t.text_muted
-        } else {
-            t.text_dim.with_alpha(0.55)
-        };
-        d2d.draw_dots_icon(dot_r.x + 10.0, dot_r.y + 10.0, dot_col);
-        st.push_hit(Rect::new(rr.x, rr.y, rr.w - 32.0, rr.h), HitAction::OpenNote(n.path.clone()));
-        st.push_hit(dot_r, HitAction::OpenNoteMenu(n.path.clone(), dot_r.x + dot_r.w, dot_r.y + dot_r.h));
-        y += 36.0;
+        y += 14.0;
+    }
+
+    // Recent pages list with ⋮ menu
+    if y + 40.0 <= area.y + area.h - 10.0 {
+        d2d.draw_ui_text("Recent", area.x + pad, y, cw, 18.0, 11.5, t.text_dim, true, TextAlign::Left, true);
+        y += 22.0;
+        for (i, n) in recent_notes.iter().enumerate() {
+            if y + 36.0 > area.y + area.h - 10.0 {
+                break;
+            }
+            let rr = Rect::new(area.x + pad - 6.0, y, cw + 12.0, 34.0);
+            if st.is_hovered(rr) {
+                d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
+            }
+            d2d.draw_ui_text(&format!("{}", i + 1), rr.x + 6.0, rr.y, 24.0, rr.h, 11.0, t.text_dim, false, TextAlign::Left, true);
+            let title_x = rr.x + 32.0;
+            if n.encrypted {
+                let locked = !st.is_book_unlocked(&n.book_slug);
+                d2d.draw_lock_icon(title_x + 4.0, rr.y + 11.0, locked, if locked { t.title_text } else { t.artist_text });
+            }
+            let tx = if n.encrypted { title_x + 14.0 } else { title_x };
+            d2d.draw_text(&n.title, tx, rr.y + 3.0, rr.w - 178.0, 16.0, 12.5, t.title_text, false, TextAlign::Left, true);
+            let meta_lbl = if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
+                format!("{} · Encrypted", n.book_title)
+            } else if n.done {
+                format!("{} · {} words · Done", n.book_title, n.word_count)
+            } else {
+                format!("{} · {} words", n.book_title, n.word_count)
+            };
+            d2d.draw_ui_text(&meta_lbl, tx, rr.y + 18.0, rr.w - 178.0, 13.0, 10.5, t.artist_text, false, TextAlign::Left, true);
+            d2d.draw_ui_text(&n.date, rr.x + rr.w - 122.0, rr.y, 86.0, rr.h, 11.0, t.playing_time, false, TextAlign::Right, true);
+
+            let dot_r = Rect::new(rr.x + rr.w - 28.0, rr.y + 7.0, 20.0, 20.0);
+            let row_hov = st.is_hovered(rr) || st.is_hovered(dot_r);
+            if st.is_hovered(dot_r) {
+                d2d.fill_rounded(dot_r.x, dot_r.y, dot_r.w, dot_r.h, 2.0, t.control_active);
+            }
+            let dot_col = if st.is_hovered(dot_r) {
+                t.text_bright
+            } else if row_hov {
+                t.text_muted
+            } else {
+                t.text_dim.with_alpha(0.55)
+            };
+            d2d.draw_dots_icon(dot_r.x + 10.0, dot_r.y + 10.0, dot_col);
+            st.push_hit(Rect::new(rr.x, rr.y, rr.w - 32.0, rr.h), HitAction::OpenNote(n.path.clone()));
+            st.push_hit(dot_r, HitAction::OpenNoteMenu(n.path.clone(), dot_r.x + dot_r.w, dot_r.y + dot_r.h));
+            y += 36.0;
+        }
     }
 }

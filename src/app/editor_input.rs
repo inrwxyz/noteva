@@ -48,6 +48,48 @@ pub(crate) fn prefix_current_line(ctx: &mut AppCtx, prefix: &str) {
     ctx.st.last_edit_at = Some(Instant::now());
 }
 
+pub(crate) fn flush_pending_flow(ctx: &mut AppCtx) {
+    if let Some(entry) = ctx.st.flow.pending_entry.take() {
+        if !entry.is_empty() {
+            let sep = crate::ui::flow_mode::join_separator(&ctx.st.editor_text, &entry);
+            ctx.st.push_undo();
+            if ctx.st.editor_text.ends_with('\n') && sep == "\n" {
+                // Avoid double newline when buffer already ended with a single newline.
+            } else {
+                let trimmed = ctx.st.editor_text.trim_end().len();
+                ctx.st.editor_text.truncate(trimmed);
+                ctx.st.editor_text.push_str(sep);
+            }
+            ctx.st.editor_text.push_str(&entry);
+            ctx.st.editor_text.push('\n');
+            let max_c = ctx.st.editor_text.chars().count();
+            ctx.st.caret = max_c;
+            ctx.st.sel_anchor = max_c;
+            ctx.st.editor_dirty = true;
+            ctx.st.last_edit_at = Some(Instant::now());
+            ctx.st.flow.scroll_to_end = true;
+            save_active(ctx, false);
+        }
+    }
+}
+
+pub(crate) fn submit_flow_draft(ctx: &mut AppCtx) {
+    let raw = std::mem::take(&mut ctx.st.flow.draft);
+    let organized = crate::ui::flow_mode::auto_organize_entry(&raw);
+    if organized.is_empty() {
+        return;
+    }
+    // Flush any previous entry immediately so rapid Enter dumps never lose or reorder text.
+    flush_pending_flow(ctx);
+    ctx.st.flow.pending_entry = Some(organized);
+    ctx.st.flow.start_feedback(ctx.st.cfg.flow_style);
+    ctx.st.last_edit_at = Some(Instant::now());
+    ctx.st.caret_blink_at = Instant::now();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(ctx.hwnd, FLOW_TIMER_ID, 16, None);
+    }
+}
+
 pub(crate) fn handle_smart_enter(ctx: &mut AppCtx) {
     let bpos = char_to_byte(&ctx.st.editor_text, ctx.st.caret);
     let ls = ctx.st.editor_text[..bpos].rfind('\n').map(|i| i + 1).unwrap_or(0);

@@ -178,8 +178,77 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.ctx_menu = Some((mx, my, ContextMenuKind::Note(p)));
         }
         HitAction::SetEditorMode(m) => {
+            flush_pending_flow(ctx);
+            ctx.st.flow.active = false;
+            ctx.st.flow.clear_runtime();
             ctx.st.editor_mode = m;
             ctx.st.editor_scroll = 0.0;
+            if m == EditorMode::Write {
+                ctx.st.input_focus = InputFocus::Editor;
+            }
+        }
+        HitAction::ToggleChatMode => {
+            if !ctx.st.cfg.flow_enabled {
+                return;
+            }
+            if ctx.st.flow.active {
+                flush_pending_flow(ctx);
+                ctx.st.flow.active = false;
+                ctx.st.flow.clear_runtime();
+                ctx.st.input_focus = InputFocus::Editor;
+            } else {
+                ctx.st.flow.active = true;
+                ctx.st.flow.scroll_to_end = true;
+                ctx.st.input_focus = InputFocus::FlowChat;
+                ctx.st.caret_blink_at = Instant::now();
+            }
+        }
+        HitAction::FocusFlowInput => {
+            ctx.st.input_focus = InputFocus::FlowChat;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::FlowInsertPrefix(prefix) => {
+            if ctx.st.flow.draft.is_empty() || ctx.st.flow.draft.ends_with('\n') {
+                ctx.st.flow.draft.push_str(prefix);
+            } else {
+                ctx.st.flow.draft.push('\n');
+                ctx.st.flow.draft.push_str(prefix);
+            }
+            ctx.st.input_focus = InputFocus::FlowChat;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::FlowInsertDate => {
+            let stamp = now_stamp();
+            if !ctx.st.flow.draft.is_empty() && !ctx.st.flow.draft.ends_with(' ') && !ctx.st.flow.draft.ends_with('\n') {
+                ctx.st.flow.draft.push(' ');
+            }
+            ctx.st.flow.draft.push_str(&stamp);
+            ctx.st.input_focus = InputFocus::FlowChat;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::FlowSubmit => {
+            submit_flow_draft(ctx);
+        }
+        HitAction::ToggleFlowEnabled => {
+            ctx.st.cfg.flow_enabled = !ctx.st.cfg.flow_enabled;
+            if !ctx.st.cfg.flow_enabled {
+                flush_pending_flow(ctx);
+                ctx.st.flow.active = false;
+                ctx.st.flow.clear_runtime();
+            }
+            ctx.st.cfg.save();
+        }
+        HitAction::SetFlowStyle(s) => {
+            ctx.st.cfg.flow_style = s;
+            ctx.st.cfg.save();
+        }
+        HitAction::SetFlowSpeed(ms) => {
+            ctx.st.cfg.flow_speed_ms = ms;
+            ctx.st.cfg.save();
+        }
+        HitAction::SetFlowFade(ms) => {
+            ctx.st.cfg.flow_fade_ms = ms;
+            ctx.st.cfg.save();
         }
         HitAction::SetSideTab(tab) => ctx.st.side_tab = tab,
         HitAction::FormatBold => wrap_selection(ctx, "**", "**"),
