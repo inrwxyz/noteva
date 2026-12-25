@@ -230,6 +230,47 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::OpenNoteMenu(p, mx, my) => {
             ctx.st.ctx_menu = Some((mx, my, ContextMenuKind::Note(p)));
         }
+        HitAction::OpenActiveNoteMenu(mx, my) => {
+            ctx.st.editor_toolbar_open = false;
+            ctx.st.color_picker_open = false;
+            ctx.st.mode_menu_open = false;
+            ctx.st.ctx_menu = Some((mx, my, ContextMenuKind::ActiveNote));
+        }
+        HitAction::OpenLocalGraph => {
+            ctx.st.focus_mode = false;
+            ctx.st.view = View::Board;
+            ctx.st.board_mode = BoardMode::Graph;
+            ctx.st.graph_scope = GraphScope::CurrentBook;
+        }
+        HitAction::OpenSideTab(tab) => {
+            ctx.st.side_tab = tab;
+            ctx.st.scroll_side = 0.0;
+            ctx.st.cfg.show_side_panel = true;
+            ctx.st.cfg.save();
+            ctx.st.focus_mode = false;
+            if ctx.st.view != View::Write {
+                ctx.st.view = View::Write;
+            }
+        }
+        HitAction::CopyActiveNotePath => {
+            if let Some(p) = ctx.st.active_note.clone() {
+                unsafe {
+                    set_clipboard_text(ctx.hwnd, &p.to_string_lossy());
+                }
+                ctx.st.show_toast("File path copied");
+            }
+        }
+        HitAction::ShowActiveNoteInFolder => {
+            if let Some(p) = ctx.st.active_note.clone() {
+                let _ = std::process::Command::new("explorer")
+                    .arg(format!("/select,{}", p.display()))
+                    .spawn();
+            }
+        }
+        HitAction::ToggleColorPicker => {
+            ctx.st.mode_menu_open = false;
+            ctx.st.color_picker_open = !ctx.st.color_picker_open;
+        }
         HitAction::SetEditorMode(m) => {
             flush_pending_flow(ctx);
             ctx.st.flow.active = false;
@@ -280,15 +321,20 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::ToggleEditorToolbar => {
             ctx.st.mode_menu_open = false;
             ctx.st.editor_toolbar_open = !ctx.st.editor_toolbar_open;
+            if !ctx.st.editor_toolbar_open {
+                ctx.st.color_picker_open = false;
+            }
         }
         HitAction::ToggleModeMenu => {
             ctx.st.editor_toolbar_open = false;
+            ctx.st.color_picker_open = false;
             ctx.st.mode_menu_open = !ctx.st.mode_menu_open;
         }
         HitAction::InsertSymbol(sym) => {
             replace_selection(ctx, sym);
         }
         HitAction::InsertColorSpan(cname) => {
+            ctx.st.color_picker_open = false;
             wrap_selection(ctx, &format!("{{color:{cname}}}"), "{/color}");
         }
         HitAction::ToggleTaskCheckbox(line_idx) => {

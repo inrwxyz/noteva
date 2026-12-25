@@ -326,13 +326,17 @@ impl Theme {
             (false, "green") => Rgba::rgb(128, 208, 142),
             (false, "amber" | "yellow" | "orange") => Rgba::rgb(236, 182, 98),
             (false, "rose" | "pink" | "red") => Rgba::rgb(236, 124, 142),
+            (false, "coral") => Rgba::rgb(240, 144, 114),
             (false, "purple" | "violet") => Rgba::rgb(184, 148, 246),
+            (false, "silver") => Rgba::rgb(196, 202, 214),
             (true, "blue") => Rgba::rgb(28, 96, 182),
             (true, "teal" | "cyan") => Rgba::rgb(22, 126, 122),
             (true, "green") => Rgba::rgb(42, 128, 62),
             (true, "amber" | "yellow" | "orange") => Rgba::rgb(168, 98, 18),
             (true, "rose" | "pink" | "red") => Rgba::rgb(174, 48, 72),
+            (true, "coral") => Rgba::rgb(184, 78, 48),
             (true, "purple" | "violet") => Rgba::rgb(108, 64, 168),
+            (true, "silver") => Rgba::rgb(92, 98, 110),
             _ => self.title_text,
         }
     }

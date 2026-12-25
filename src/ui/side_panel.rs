@@ -65,18 +65,42 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let pad = 16.0;
     let cw = area.w - pad * 2.0;
 
-    // Compact Info / Outline tab switcher
+    // Compact Info / Links / Outline tab switcher
     let tab_y = area.y + 10.0;
-    let half_w = (cw - 6.0) * 0.5;
-    let info_r = Rect::new(area.x + pad, tab_y, half_w, 22.0);
-    let out_r = Rect::new(area.x + pad + half_w + 6.0, tab_y, half_w, 22.0);
-    let info_act = st.side_tab == SideTab::Info;
-    d2d.fill_rounded(info_r.x, info_r.y, info_r.w, info_r.h, 2.0, if info_act { t.control_active } else { t.control_bg });
-    d2d.fill_rounded(out_r.x, out_r.y, out_r.w, out_r.h, 2.0, if !info_act { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Info", info_r.x, info_r.y, info_r.w, info_r.h, 10.5, if info_act { t.text_bright } else { t.text_muted }, info_act, TextAlign::Center, true);
-    d2d.draw_ui_text("Outline", out_r.x, out_r.y, out_r.w, out_r.h, 10.5, if !info_act { t.text_bright } else { t.text_muted }, !info_act, TextAlign::Center, true);
-    st.push_hit(info_r, HitAction::SetSideTab(SideTab::Info));
-    st.push_hit(out_r, HitAction::SetSideTab(SideTab::Outline));
+    let gap = 4.0;
+    let tab_w = (cw - gap * 2.0) / 3.0;
+    for (idx, (lbl, tab)) in [
+        ("Info", SideTab::Info),
+        ("Links", SideTab::Links),
+        ("Outline", SideTab::Outline),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tr = Rect::new(area.x + pad + idx as f32 * (tab_w + gap), tab_y, tab_w, 22.0);
+        let active = st.side_tab == tab;
+        d2d.fill_rounded(
+            tr.x,
+            tr.y,
+            tr.w,
+            tr.h,
+            2.0,
+            if active { t.control_active } else { t.control_bg },
+        );
+        d2d.draw_ui_text(
+            lbl,
+            tr.x,
+            tr.y,
+            tr.w,
+            tr.h,
+            10.2,
+            if active { t.text_bright } else { t.text_muted },
+            active,
+            TextAlign::Center,
+            true,
+        );
+        st.push_hit(tr, HitAction::SetSideTab(tab));
+    }
 
     let Some(entry) = st.active_note_entry().cloned() else {
         let cr = Rect::new(area.x + pad, tab_y + 30.0, cw, cw);
@@ -84,9 +108,16 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         return;
     };
 
-    if !info_act {
-        draw_outline_tab(d2d, st, area, pad, cw, tab_y + 34.0, &entry);
-        return;
+    match st.side_tab {
+        SideTab::Info => {}
+        SideTab::Links => {
+            draw_links_tab(d2d, st, area, pad, cw, tab_y + 34.0, &entry);
+            return;
+        }
+        SideTab::Outline => {
+            draw_outline_tab(d2d, st, area, pad, cw, tab_y + 34.0, &entry);
+            return;
+        }
     }
 
     let tags = extract_image_tags(&st.editor_text);
@@ -311,6 +342,153 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             }
         }
         sy += row_h;
+    }
+    d2d.pop_clip();
+}
+
+fn draw_links_tab(
+    d2d: &mut D2d,
+    st: &mut AppState,
+    area: Rect,
+    pad: f32,
+    cw: f32,
+    start_y: f32,
+    entry: &crate::core::vault::NoteEntry,
+) {
+    let t = st.theme.clone();
+    let mut y = start_y;
+
+    let graph_btn = Rect::new(area.x + pad, y, cw, 26.0);
+    let ghov = st.is_hovered(graph_btn);
+    d2d.fill_rounded(
+        graph_btn.x,
+        graph_btn.y,
+        graph_btn.w,
+        graph_btn.h,
+        2.0,
+        if ghov { t.control_active } else { t.control_bg },
+    );
+    d2d.stroke_rounded(
+        graph_btn.x,
+        graph_btn.y,
+        graph_btn.w,
+        graph_btn.h,
+        2.0,
+        if ghov { t.border_focus } else { t.divider },
+        1.0,
+    );
+    d2d.draw_ui_text(
+        "Open Local Graph",
+        graph_btn.x,
+        graph_btn.y,
+        graph_btn.w,
+        graph_btn.h,
+        10.8,
+        t.text_bright,
+        true,
+        TextAlign::Center,
+        true,
+    );
+    st.push_hit(graph_btn, HitAction::OpenLocalGraph);
+    y += 36.0;
+
+    let outgoing: Vec<(String, Option<crate::core::vault::NoteEntry>)> = entry
+        .links
+        .iter()
+        .map(|l| {
+            let resolved = st
+                .vault
+                .resolve_wikilink(l)
+                .and_then(|p| st.vault.notes.iter().find(|n| n.path == p).cloned());
+            (l.clone(), resolved)
+        })
+        .collect();
+    let backlinks: Vec<_> = st
+        .vault
+        .backlinks_for(entry)
+        .into_iter()
+        .filter_map(|p| st.vault.notes.iter().find(|n| n.path == p).cloned())
+        .collect();
+
+    let list_h = (area.y + area.h - y - 8.0).max(24.0);
+    let row_h = 24.0;
+    let total_h = 22.0
+        + outgoing.len().max(1) as f32 * row_h
+        + 18.0
+        + 22.0
+        + backlinks.len().max(1) as f32 * row_h
+        + 12.0;
+    st.side_max_scroll = (total_h - list_h).max(0.0);
+    st.scroll_side = st.scroll_side.clamp(0.0, st.side_max_scroll);
+
+    d2d.push_clip(area.x, y, area.w, list_h);
+    let mut sy = y - st.scroll_side;
+
+    d2d.draw_ui_text(
+        &format!("Outgoing Links ({})", outgoing.len()),
+        area.x + pad,
+        sy,
+        cw,
+        18.0,
+        10.4,
+        t.text_dim,
+        true,
+        TextAlign::Left,
+        true,
+    );
+    sy += 22.0;
+    if outgoing.is_empty() {
+        d2d.draw_ui_text("No outgoing [[links]].", area.x + pad, sy, cw, 18.0, 10.6, t.text_dim, false, TextAlign::Left, true);
+        sy += row_h;
+    } else {
+        for (raw, resolved) in &outgoing {
+            let rr = Rect::new(area.x + 8.0, sy, area.w - 16.0, 22.0);
+            if let Some(target) = resolved {
+                if st.is_hovered(rr) {
+                    d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
+                }
+                draw_kind_icon(d2d, target.kind, rr.x + 12.0, rr.y + 11.0, t.settings_accent);
+                d2d.draw_ui_text(&target.title, rr.x + 24.0, rr.y, rr.w - 28.0, rr.h, 10.8, t.text_muted, false, TextAlign::Left, true);
+                st.push_hit(rr, HitAction::OpenNote(target.path.clone()));
+                st.push_tip(rr, &format!("Open {}", target.title));
+            } else {
+                d2d.draw_ui_text(&format!("[[{raw}]] (missing)"), rr.x + 8.0, rr.y, rr.w - 12.0, rr.h, 10.2, t.text_dim.with_alpha(0.75), false, TextAlign::Left, true);
+            }
+            sy += row_h;
+        }
+    }
+
+    sy += 8.0;
+    d2d.draw_line(area.x + pad, sy, area.x + area.w - pad, sy, t.divider, 1.0);
+    sy += 10.0;
+
+    d2d.draw_ui_text(
+        &format!("Backlinks ({})", backlinks.len()),
+        area.x + pad,
+        sy,
+        cw,
+        18.0,
+        10.4,
+        t.text_dim,
+        true,
+        TextAlign::Left,
+        true,
+    );
+    sy += 22.0;
+    if backlinks.is_empty() {
+        d2d.draw_ui_text("No notes link here yet.", area.x + pad, sy, cw, 18.0, 10.6, t.text_dim, false, TextAlign::Left, true);
+    } else {
+        for src in &backlinks {
+            let rr = Rect::new(area.x + 8.0, sy, area.w - 16.0, 22.0);
+            if st.is_hovered(rr) {
+                d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
+            }
+            draw_kind_icon(d2d, src.kind, rr.x + 12.0, rr.y + 11.0, t.title_text);
+            d2d.draw_ui_text(&src.title, rr.x + 24.0, rr.y, rr.w - 28.0, rr.h, 10.8, t.text_muted, false, TextAlign::Left, true);
+            st.push_hit(rr, HitAction::OpenNote(src.path.clone()));
+            st.push_tip(rr, &format!("Open {}", src.title));
+            sy += row_h;
+        }
     }
     d2d.pop_clip();
 }

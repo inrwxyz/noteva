@@ -694,23 +694,50 @@ pub fn parse_inline_rich(src: &str) -> RichLine {
     while i < src.len() {
         let rest = &src[i..];
 
-        // Inline color span: `{color:blue}text{/color}`
+        // Inline color span: `{color:blue}text{/color}` (balanced depth handles repeated/nested wraps).
         if let Some(after_open) = rest.strip_prefix("{color:") {
             if let Some(brace) = after_open.find('}') {
                 let cname = after_open[..brace].trim();
                 let body_start = &after_open[brace + 1..];
-                if let Some(close) = body_start.find("{/color}") {
+                let mut depth = 1usize;
+                let mut scan = 0usize;
+                let mut close_pos = None;
+                while scan < body_start.len() {
+                    if body_start[scan..].starts_with("{color:") {
+                        if let Some(nb) = body_start[scan + 7..].find('}') {
+                            depth += 1;
+                            scan += 7 + nb + 1;
+                            continue;
+                        }
+                    } else if body_start[scan..].starts_with("{/color}") {
+                        depth -= 1;
+                        if depth == 0 {
+                            close_pos = Some(scan);
+                            break;
+                        }
+                        scan += 8;
+                        continue;
+                    }
+                    let ch_len = body_start[scan..].chars().next().map(char::len_utf8).unwrap_or(1);
+                    scan += ch_len;
+                }
+                if let Some(close) = close_pos {
                     let inner = &body_start[..close];
-                    let len16 = inner.encode_utf16().count() as u32;
-                    if len16 > 0 {
+                    let sub = parse_inline_rich(inner);
+                    let sub_len16 = sub.plain.encode_utf16().count() as u32;
+                    if sub_len16 > 0 {
                         spans.push(StyledSpan {
                             start_u16: pos16,
-                            len_u16: len16,
+                            len_u16: sub_len16,
                             style: SpanStyle::Color(cname.to_string()),
                         });
                     }
-                    plain.push_str(inner);
-                    pos16 += len16;
+                    for mut s in sub.spans {
+                        s.start_u16 += pos16;
+                        spans.push(s);
+                    }
+                    plain.push_str(&sub.plain);
+                    pos16 += sub_len16;
                     i += 7 + brace + 1 + close + 8;
                     continue;
                 }
@@ -1113,5 +1140,12 @@ B --> C[Renderer]
         let t2 = toggle_task_line(&t1, 2).expect("untoggle");
         assert_eq!(t2, "# Title\n- [x] One\n- [ ] Two\n");
         assert_eq!(toggle_task_line(md, 0), None);
+    }
+
+    #[test]
+    fn nested_and_repeated_color_tags_render_cleanly() {
+        let r = parse_inline_rich("Hi {color:teal}{color:teal}hello{/color}{/color} end");
+        assert_eq!(r.plain, "Hi hello end");
+        assert!(r.spans.iter().any(|sp| sp.style == SpanStyle::Color("teal".to_string()) && sp.len_u16 == 5));
     }
 }

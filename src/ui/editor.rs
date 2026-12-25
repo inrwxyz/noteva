@@ -112,8 +112,17 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
         .map(|n| n.title.clone())
         .unwrap_or_else(|| "Untitled".to_string());
 
-    // Right side inline controls (right-to-left): Tools | Save icon | Chat pill | Write/Read dropdown
+    // Right side inline controls (right-to-left): ⋮ Menu | Tools | Save icon | Chat pill | Write/Live/Read dropdown
     let mut rx = area.x + area.w - 22.0;
+
+    let menu_r = Rect::new(rx - 24.0, ty, 24.0, bh);
+    let menuhov = st.is_hovered(menu_r);
+    d2d.fill_rounded(menu_r.x, menu_r.y, menu_r.w, menu_r.h, 2.0, if menuhov { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(menu_r.x, menu_r.y, menu_r.w, menu_r.h, 2.0, t.divider, 1.0);
+    d2d.draw_dots_icon(menu_r.x + 12.0, menu_r.y + bh * 0.5, if menuhov { t.text_bright } else { t.text_muted });
+    st.push_hit(menu_r, HitAction::OpenActiveNoteMenu(menu_r.x + menu_r.w, menu_r.y + menu_r.h + 2.0));
+    st.push_tip(menu_r, "Note Options (Graph, Links, Path, Export)");
+    rx = menu_r.x - 4.0;
 
     let tools_r = Rect::new(rx - 26.0, ty, 26.0, bh);
     st.toolbar_toggle_rect = tools_r;
@@ -231,7 +240,7 @@ fn draw_inline_tools_strip(d2d: &mut D2d, st: &mut AppState, left_x: f32, ty: f3
         ("Img", 25.0, HitAction::AttachImage, "Attach Image"),
         ("[[]]", 23.0, HitAction::InsertLink, "Link Note"),
         ("★", 20.0, HitAction::InsertSymbol("★ "), "Insert Star Icon"),
-        ("Clr", 23.0, HitAction::InsertColorSpan("teal"), "Teal Text Color"),
+        ("Clr", 26.0, HitAction::ToggleColorPicker, "Choose Text Color"),
     ];
     let gap = 2.0_f32;
     let total_btn_w: f32 = strip_btns.iter().map(|(_, w, _, _)| *w).sum::<f32>()
@@ -245,13 +254,17 @@ fn draw_inline_tools_strip(d2d: &mut D2d, st: &mut AppState, left_x: f32, ty: f3
     d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.control_bg.with_alpha(0.95));
     d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.divider, 1.0);
 
+    st.color_picker_btn_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     let mut bx = pr.x + 4.0;
     for (lbl, bw, act, tip) in strip_btns {
         if bx + *bw > pr.x + pr.w - 3.0 {
             break;
         }
         let br = Rect::new(bx, pr.y + 2.0, *bw, bh - 4.0);
-        let hov = st.is_hovered(br);
+        if *lbl == "Clr" {
+            st.color_picker_btn_rect = br;
+        }
+        let hov = st.is_hovered(br) || (*lbl == "Clr" && st.color_picker_open);
         if hov {
             d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, t.control_active);
         }
@@ -302,6 +315,49 @@ fn draw_toolbar_popover(d2d: &mut D2d, st: &mut AppState, area: Rect) {
 
     if !st.editor_toolbar_open {
         st.toolbar_popover_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
+        st.color_picker_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
+        st.color_picker_open = false;
+        return;
+    }
+
+    if st.color_picker_open && st.color_picker_btn_rect.w > 0.0 {
+        let swatches: &[(&str, &str)] = &[
+            ("teal", "Teal"),
+            ("blue", "Blue"),
+            ("green", "Green"),
+            ("amber", "Amber"),
+            ("rose", "Rose"),
+            ("purple", "Purple"),
+            ("coral", "Coral"),
+            ("silver", "Silver"),
+        ];
+        let cols = 4usize;
+        let sw = 24.0;
+        let gap = 6.0;
+        let pw = 16.0 + cols as f32 * sw + (cols - 1) as f32 * gap;
+        let ph = 84.0;
+        let px = (st.color_picker_btn_rect.x + st.color_picker_btn_rect.w - pw)
+            .clamp(area.x + 8.0, (area.x + area.w - pw - 8.0).max(area.x + 8.0));
+        let py = st.color_picker_btn_rect.y + st.color_picker_btn_rect.h + 6.0;
+        let pr = Rect::new(px, py, pw, ph);
+        st.color_picker_rect = pr;
+        d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 4.0, t.top_bg.with_alpha(0.98));
+        d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 4.0, t.border_focus, 1.0);
+        d2d.draw_ui_text("TEXT COLOR", pr.x + 8.0, pr.y + 5.0, pw - 16.0, 14.0, 8.8, t.text_dim, true, TextAlign::Left, true);
+        for (i, (cname, label)) in swatches.iter().enumerate() {
+            let c = i % cols;
+            let r = i / cols;
+            let sr = Rect::new(pr.x + 8.0 + c as f32 * (sw + gap), pr.y + 22.0 + r as f32 * (sw + gap), sw, sw);
+            let sc = t.inline_color(cname);
+            let shov = st.is_hovered(sr);
+            d2d.fill_rounded(sr.x, sr.y, sr.w, sr.h, 4.0, sc.with_alpha(if shov { 0.34 } else { 0.22 }));
+            d2d.stroke_rounded(sr.x, sr.y, sr.w, sr.h, 4.0, if shov { t.text_bright } else { sc.with_alpha(0.55) }, 1.0);
+            d2d.fill_circle(sr.x + sw * 0.5, sr.y + sw * 0.5, 5.5, sc);
+            st.push_hit(sr, HitAction::InsertColorSpan(cname));
+            st.push_tip(sr, label);
+        }
+    } else {
+        st.color_picker_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     }
 }
 

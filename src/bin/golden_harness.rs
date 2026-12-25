@@ -87,6 +87,9 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         mode_menu_open: false,
         toolbar_toggle_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         toolbar_popover_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+        color_picker_open: false,
+        color_picker_btn_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+        color_picker_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         mode_toggle_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         mode_menu_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
         popup_selected: 0,
@@ -499,6 +502,25 @@ fn main() {
     snap("14_board_graph_filters", &mut st, &mut d2d);
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::ToggleGraphOrphans)));
 
+    // 15. Multi-color picker popover + Links side-panel tab.
+    st.view = View::Write;
+    st.editor_mode = EditorMode::Write;
+    st.flow.active = false;
+    st.side_tab = SideTab::Links;
+    st.editor_toolbar_open = true;
+    st.color_picker_open = true;
+    st.editor_text = fs::read_to_string(&rich_doc).unwrap();
+    st.caret = 0;
+    st.sel_anchor = 0;
+    snap("15_color_picker", &mut st, &mut d2d);
+    assert!(st.color_picker_rect.w > 80.0, "color picker popover must render");
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::InsertColorSpan("coral"))));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::OpenLocalGraph)));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::OpenActiveNoteMenu(_, _))));
+    st.color_picker_open = false;
+    st.editor_toolbar_open = false;
+    st.side_tab = SideTab::Info;
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -558,6 +580,7 @@ fn name_to_static(s: &str) -> &'static str {
         "12_editor_live_preview" => "12_editor_live_preview",
         "13_board_canvas" => "13_board_canvas",
         "14_board_graph_filters" => "14_board_graph_filters",
+        "15_color_picker" => "15_color_picker",
         _ => "scene",
     }
 }

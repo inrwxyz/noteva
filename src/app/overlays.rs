@@ -437,8 +437,30 @@ pub(crate) fn draw_context_menu(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32
             }
             v
         }
+        ContextMenuKind::ActiveNote => {
+            let Some(entry) = st.active_note_entry().cloned() else {
+                return;
+            };
+            let path = entry.path.clone();
+            let mut v = vec![
+                ("Open Local Graph".into(), HitAction::OpenLocalGraph),
+                ("Open Backlinks".into(), HitAction::OpenSideTab(SideTab::Links)),
+                ("Open Outgoing Links".into(), HitAction::OpenSideTab(SideTab::Links)),
+                ("Open Outline".into(), HitAction::OpenSideTab(SideTab::Outline)),
+            ];
+            if entry.kind != NoteKind::BookChapter && !entry.external {
+                v.push(("Add to Book...".into(), HitAction::PromptAddDocToBook(path.clone())));
+            }
+            v.push(("Copy File Path".into(), HitAction::CopyActiveNotePath));
+            v.push(("Show in Folder".into(), HitAction::ShowActiveNoteInFolder));
+            v.push(("Rename Note...".into(), HitAction::PromptRenameNote(path.clone())));
+            if !entry.external {
+                v.push(("Delete Note...".into(), HitAction::PromptDeleteNote(path, entry.title)));
+            }
+            v
+        }
     };
-    let mw = 204.0;
+    let mw = 212.0;
     let row_h = 25.0;
     let mh = items.len() as f32 * row_h + 8.0;
     let x = mx.clamp(6.0, (w - mw - 6.0).max(6.0));

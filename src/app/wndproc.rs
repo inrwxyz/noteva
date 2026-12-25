@@ -174,11 +174,20 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
+            if ctx.st.color_picker_open
+                && !ctx.st.color_picker_btn_rect.contains(x, y)
+                && !ctx.st.color_picker_rect.contains(x, y)
+            {
+                ctx.st.color_picker_open = false;
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
             if ctx.st.editor_toolbar_open
                 && !ctx.st.toolbar_toggle_rect.contains(x, y)
                 && !ctx.st.toolbar_popover_rect.contains(x, y)
             {
                 ctx.st.editor_toolbar_open = false;
+                ctx.st.color_picker_open = false;
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
@@ -499,6 +508,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     ctx.st.home_folder_menu_open = false;
                 } else if ctx.st.canvas_link_from.is_some() {
                     ctx.st.canvas_link_from = None;
+                } else if ctx.st.color_picker_open {
+                    ctx.st.color_picker_open = false;
                 } else if ctx.st.editor_toolbar_open {
                     ctx.st.editor_toolbar_open = false;
                 } else if ctx.st.modal.is_some() {

@@ -31,8 +31,8 @@ pub(crate) use crate::ui::d2d::{D2d, TextAlign};
 pub(crate) use crate::ui::editor::{char_to_byte, hit_test_editor};
 pub(crate) use crate::ui::side_panel::SIDE_PANEL_W;
 pub(crate) use crate::ui::state::{
-    AppState, BoardItem, BoardMode, BoardTool, ContextMenuKind, EditorMode, HitAction,
-    InputFocus, ModalKind, Rect, SettingsTab, View, SPEC_BINS,
+    AppState, BoardItem, BoardMode, BoardTool, ContextMenuKind, EditorMode, GraphScope, HitAction,
+    InputFocus, ModalKind, Rect, SettingsTab, SideTab, View, SPEC_BINS,
 };
 pub(crate) use crate::ui::theme::get_theme;
 pub(crate) use crate::ui::topbar::TOP_BAR_H;

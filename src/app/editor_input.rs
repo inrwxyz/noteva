@@ -1,6 +1,10 @@
 use super::*;
 
 pub(crate) fn replace_selection(ctx: &mut AppCtx, insert: &str) {
+    if ctx.st.editor_mode == EditorMode::Read {
+        ctx.st.editor_mode = EditorMode::Write;
+        ctx.st.input_focus = InputFocus::Editor;
+    }
     ctx.st.push_undo();
     let (a, b) = if ctx.st.caret < ctx.st.sel_anchor {
         (ctx.st.caret, ctx.st.sel_anchor)
@@ -19,6 +23,10 @@ pub(crate) fn replace_selection(ctx: &mut AppCtx, insert: &str) {
 }
 
 pub(crate) fn wrap_selection(ctx: &mut AppCtx, before: &str, after: &str) {
+    if ctx.st.editor_mode == EditorMode::Read {
+        ctx.st.editor_mode = EditorMode::Write;
+        ctx.st.input_focus = InputFocus::Editor;
+    }
     ctx.st.push_undo();
     let (a, b) = if ctx.st.caret < ctx.st.sel_anchor {
         (ctx.st.caret, ctx.st.sel_anchor)
@@ -27,6 +35,36 @@ pub(crate) fn wrap_selection(ctx: &mut AppCtx, before: &str, after: &str) {
     };
     let ba = char_to_byte(&ctx.st.editor_text, a);
     let bb = char_to_byte(&ctx.st.editor_text, b);
+    // Avoid double-wrapping identical delimiters (e.g. clicking the same color twice).
+    if a != b && ctx.st.editor_text[..ba].ends_with(before) && ctx.st.editor_text[bb..].starts_with(after) {
+        let rem_a = ba - before.len();
+        let rem_b = bb + after.len();
+        let inner = ctx.st.editor_text[ba..bb].to_string();
+        ctx.st.editor_text.replace_range(rem_a..rem_b, &inner);
+        let new_a = ctx.st.editor_text[..rem_a].chars().count();
+        ctx.st.sel_anchor = new_a;
+        ctx.st.caret = new_a + inner.chars().count();
+        ctx.st.editor_dirty = true;
+        ctx.st.last_edit_at = Some(Instant::now());
+        return;
+    }
+    // Replace an existing surrounding color tag instead of nesting `{color:a}{color:b}...{/color}{/color}`.
+    if before.starts_with("{color:") && after == "{/color}" && a != b && ctx.st.editor_text[bb..].starts_with("{/color}") {
+        if let Some(open_rel) = ctx.st.editor_text[..ba].rfind("{color:") {
+            let open_slice = &ctx.st.editor_text[open_rel..ba];
+            if open_slice.ends_with('}') && !open_slice.contains('\n') {
+                let inner = ctx.st.editor_text[ba..bb].to_string();
+                let wrapped = format!("{before}{inner}{after}");
+                ctx.st.editor_text.replace_range(open_rel..bb + after.len(), &wrapped);
+                let new_a = ctx.st.editor_text[..open_rel].chars().count() + before.chars().count();
+                ctx.st.sel_anchor = new_a;
+                ctx.st.caret = new_a + inner.chars().count();
+                ctx.st.editor_dirty = true;
+                ctx.st.last_edit_at = Some(Instant::now());
+                return;
+            }
+        }
+    }
     let inner = if a == b { "text".to_string() } else { ctx.st.editor_text[ba..bb].to_string() };
     let wrapped = format!("{before}{inner}{after}");
     ctx.st.editor_text.replace_range(ba..bb, &wrapped);

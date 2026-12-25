@@ -48,6 +48,7 @@ pub enum EditorMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideTab {
     Info,
+    Links,
     Outline,
 }
 
@@ -163,6 +164,7 @@ pub enum ContextMenuKind {
     },
     Book(String),
     Note(PathBuf),
+    ActiveNote,
 }
 
 #[derive(Debug, Clone)]
@@ -214,6 +216,12 @@ pub enum HitAction {
     PromptBackupBook(String),
     OpenBookMenu(String, f32, f32),
     OpenNoteMenu(PathBuf, f32, f32),
+    OpenActiveNoteMenu(f32, f32),
+    OpenLocalGraph,
+    OpenSideTab(SideTab),
+    CopyActiveNotePath,
+    ShowActiveNoteInFolder,
+    ToggleColorPicker,
 
     SetEditorMode(EditorMode),
     SetLivePreview(bool),
@@ -368,10 +376,13 @@ pub struct AppState {
     pub editor_dirty: bool,
     pub editor_toolbar_open: bool,
     pub mode_menu_open: bool,
+    pub color_picker_open: bool,
     pub toolbar_toggle_rect: Rect,
     pub toolbar_popover_rect: Rect,
     pub mode_toggle_rect: Rect,
     pub mode_menu_rect: Rect,
+    pub color_picker_btn_rect: Rect,
+    pub color_picker_rect: Rect,
     pub popup_selected: usize,
     pub popup_rect: Rect,
     pub last_edit_at: Option<Instant>,
