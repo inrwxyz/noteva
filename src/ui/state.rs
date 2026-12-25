@@ -117,6 +117,14 @@ pub enum InputFocus {
     GitHubAccount,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionState {
+    Idle,
+    Writing,
+    Thinking,
+    Listening,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModalKind {
     NewBook,
@@ -128,6 +136,10 @@ pub enum ModalKind {
     RenameNote(PathBuf),
     ConfirmDeleteBook(String, String),
     ConfirmDeleteNote(PathBuf, String),
+    AddDocToBook(PathBuf),
+    PickDocsForBook(String),
+    CreateBookFromSelected(Vec<PathBuf>),
+    QuickOpen,
     SetLockPass,
     VerifyOldPassForChange,
     NewLockPassAfterVerify(String),
@@ -168,6 +180,7 @@ pub enum HitAction {
     WinClose,
 
     OpenNote(PathBuf),
+    OpenNoteInBook(String, PathBuf),
     OpenBook(String),
     SetBookCover(String),
     PromptNewBook,
@@ -180,6 +193,14 @@ pub enum HitAction {
     PromptRenameNote(PathBuf),
     PromptDeleteBook(String, String),
     PromptDeleteNote(PathBuf, String),
+    PromptAddDocToBook(PathBuf),
+    AddDocToBook(String, PathBuf),
+    PromptPickDocsForBook(String),
+    RemoveDocFromBook(String, PathBuf),
+    ToggleSelectMode,
+    ToggleSelectDoc(PathBuf),
+    PromptCreateBookFromSelected,
+    PromptQuickOpen,
     ToggleNoteDone(PathBuf),
     ToggleBookSync(String),
     PromptEncryptBook(String),
@@ -191,6 +212,9 @@ pub enum HitAction {
     OpenNoteMenu(PathBuf, f32, f32),
 
     SetEditorMode(EditorMode),
+    ToggleEditorToolbar,
+    ToggleTaskCheckbox(usize),
+    ApplyAutocomplete(usize),
     ToggleChatMode,
     FocusFlowInput,
     FlowSubmit,
@@ -200,6 +224,7 @@ pub enum HitAction {
     FormatBold,
     FormatItalic,
     FormatHighlight,
+    FormatCode,
     FormatH1,
     FormatH2,
     FormatQuote,
@@ -207,6 +232,9 @@ pub enum HitAction {
     FormatNumbered,
     FormatCheck,
     InsertDivider,
+    InsertTable,
+    InsertCallout,
+    InsertCodeBlock,
     InsertDate,
     InsertLink,
     AttachImage,
@@ -301,6 +329,7 @@ pub struct AppState {
 
     // Active note buffer + undo/redo stacks
     pub active_note: Option<PathBuf>,
+    pub active_book_slug: Option<String>,
     pub editor_text: String,
     pub caret: usize,       // UTF-8 char index
     pub sel_anchor: usize,  // UTF-8 char index
@@ -308,6 +337,11 @@ pub struct AppState {
     pub editor_max_scroll: f32,
     pub editor_rect: Rect,
     pub editor_dirty: bool,
+    pub editor_toolbar_open: bool,
+    pub toolbar_toggle_rect: Rect,
+    pub toolbar_popover_rect: Rect,
+    pub popup_selected: usize,
+    pub popup_rect: Rect,
     pub last_edit_at: Option<Instant>,
     pub undo_stack: Vec<(String, usize)>,
     pub redo_stack: Vec<(String, usize)>,
@@ -319,8 +353,15 @@ pub struct AppState {
     pub title_edit_rect: Rect,
     pub flow: crate::ui::flow_mode::FlowState,
 
+    // Multi-select bundling mode in Library view
+    pub select_mode: bool,
+    pub selected_docs: Vec<PathBuf>,
+
     // Scrolls
     pub scroll_list: f32,
+    pub scroll_side: f32,
+    pub side_max_scroll: f32,
+    pub side_panel_rect: Rect,
     pub scroll_settings: f32,
     pub settings_max_scroll: f32,
 
@@ -474,12 +515,49 @@ impl AppState {
     }
 
     pub fn is_writing_active(&self) -> bool {
-        !self.locked
-            && self.view == View::Write
-            && (self.editor_mode == EditorMode::Write || self.flow.active)
-            && self
-                .last_edit_at
-                .map(|t| t.elapsed() < Duration::from_millis(1800))
-                .unwrap_or(false)
+        self.companion_state() == CompanionState::Writing
+    }
+
+    pub fn is_thinking_active(&self) -> bool {
+        self.companion_state() == CompanionState::Thinking
+    }
+
+    /// Resolves the single top-bar companion state: Writing while typing, Thinking during
+    /// short writing pauses or Chat organizing, Listening when media plays, else Idle.
+    pub fn companion_state(&self) -> CompanionState {
+        if self.locked {
+            return CompanionState::Idle;
+        }
+        let in_write_ctx = self.view == View::Write && (self.editor_mode == EditorMode::Write || self.flow.active);
+        if self.flow.active && self.flow.is_thinking(self.cfg.flow_speed_ms.max(300)) {
+            return CompanionState::Thinking;
+        }
+        if in_write_ctx {
+            if let Some(t) = self.last_edit_at {
+                let ms = t.elapsed().as_millis();
+                if ms < 2000 {
+                    return CompanionState::Writing;
+                }
+                if ms < 14_000 {
+                    return CompanionState::Thinking;
+                }
+            }
+        }
+        if self.media.playing && self.cfg.buddy_enabled {
+            CompanionState::Listening
+        } else {
+            CompanionState::Idle
+        }
+    }
+
+    pub fn effective_book_slug(&self) -> Option<String> {
+        if let Some(ref s) = self.active_book_slug {
+            if self.vault.books.iter().any(|b| &b.slug == s) {
+                return Some(s.clone());
+            }
+        }
+        self.active_note_entry()
+            .filter(|n| self.vault.books.iter().any(|b| b.slug == n.book_slug))
+            .map(|n| n.book_slug.clone())
     }
 }

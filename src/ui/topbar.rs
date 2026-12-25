@@ -178,7 +178,6 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
     st.spec_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     let mut right_edge = win_w - 110.0;
     let playing = st.media.playing;
-    let writing = st.is_writing_active();
 
     if st.cfg.smtc_enabled && playing {
         // 36-bar top-bar spectrum (display-only, hidden when idle/paused).
@@ -217,15 +216,46 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
         }
     }
 
-    // Single merged companion slot: passive status animation (only the visualizer toggles Play/Pause).
+    // Single merged companion slot: passive status animation (Writing, Thinking, Listening, Idle).
     let show_companion = st.cfg.buddy_enabled || st.cfg.writing_buddy_enabled;
     if show_companion {
-        let show_write_mode = writing && st.cfg.writing_buddy_enabled;
-        let bud_w = if show_write_mode { 28.0 } else { 24.0 };
+        let cstate = st.companion_state();
+        let show_write_mode = cstate == crate::ui::state::CompanionState::Writing && st.cfg.writing_buddy_enabled;
+        let show_think_mode = cstate == crate::ui::state::CompanionState::Thinking && st.cfg.writing_buddy_enabled;
+        let bud_w = if show_write_mode || show_think_mode { 30.0 } else { 24.0 };
         let bud_r = Rect::new(right_edge - bud_w - 6.0, 3.0, bud_w, 26.0);
         right_edge = bud_r.x;
 
-        if show_write_mode {
+        if show_think_mode {
+            let ph = st.write_phase;
+            let hcx = bud_r.x + 10.0;
+            let hcy = bud_r.y + 14.0 + (ph * 0.9).sin() * 0.7;
+            d2d.stroke_circle(hcx, hcy, 4.4, t.text_bright, 1.3);
+            // Slightly raised gaze dots during quiet thinking pause.
+            d2d.fill_circle(hcx - 1.1, hcy - 0.9, 0.85, t.text_bright);
+            d2d.fill_circle(hcx + 1.5, hcy - 0.9, 0.85, t.text_bright);
+            if playing && st.cfg.buddy_enabled {
+                d2d.stroke_arc(hcx, hcy - 0.4, 5.5, 195.0, 150.0, t.title_text, 1.2);
+                d2d.fill_rounded(hcx - 6.3, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
+                d2d.fill_rounded(hcx + 4.3, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
+            }
+            // Three gentle rising thought dots beside the companion.
+            for i in 0..3 {
+                let s = ((ph * 1.4 - i as f32 * 0.85).sin() * 0.5 + 0.5).clamp(0.25, 1.0);
+                let dx = bud_r.x + 18.0 + i as f32 * 3.8;
+                let dy = bud_r.y + 11.5 - i as f32 * 2.2 - s * 1.2;
+                let rad = 1.05 + i as f32 * 0.28;
+                d2d.fill_circle(dx, dy, rad, t.settings_accent.with_alpha(s));
+            }
+            st.push_tip(
+                bud_r,
+                if playing {
+                    "Thinking + Listening"
+                } else {
+                    "Thinking..."
+                },
+            );
+        } else if show_write_mode {
             let ph = st.write_phase;
             let dx = 0.4 + (ph * 1.4).sin() * 0.4;
             let dy = (ph * 2.2).sin().abs() * 0.85;

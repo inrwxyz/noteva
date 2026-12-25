@@ -54,6 +54,14 @@ pub(crate) fn save_active(ctx: &mut AppCtx, show_toast: bool) {
 }
 
 pub(crate) fn open_note(ctx: &mut AppCtx, path: PathBuf) {
+    open_note_with_book(ctx, path, None);
+}
+
+pub(crate) fn open_note_in_book(ctx: &mut AppCtx, slug: String, path: PathBuf) {
+    open_note_with_book(ctx, path, Some(slug));
+}
+
+pub(crate) fn open_note_with_book(ctx: &mut AppCtx, path: PathBuf, book_slug: Option<String>) {
     if ctx.st.editor_dirty {
         save_active(ctx, false);
     }
@@ -80,6 +88,7 @@ pub(crate) fn open_note(ctx: &mut AppCtx, path: PathBuf) {
     };
     let len = text.chars().count();
     ctx.st.active_note = Some(path.clone());
+    ctx.st.active_book_slug = book_slug;
     ctx.st.cfg.last_note_path = Some(path);
     ctx.st.cfg.save();
     ctx.st.editor_text = text;
@@ -87,13 +96,19 @@ pub(crate) fn open_note(ctx: &mut AppCtx, path: PathBuf) {
     ctx.st.sel_anchor = len;
     ctx.st.editor_scroll = 0.0;
     ctx.st.editor_dirty = false;
+    ctx.st.editor_toolbar_open = false;
+    ctx.st.popup_selected = 0;
     ctx.st.undo_stack.clear();
     ctx.st.redo_stack.clear();
     ctx.st.ime_composing.clear();
     ctx.st.active_ghost = None;
     ctx.st.view = View::Write;
     ctx.st.view_anim_start = Some(Instant::now());
-    ctx.st.input_focus = InputFocus::Editor;
+    ctx.st.input_focus = if ctx.st.flow.active {
+        InputFocus::FlowChat
+    } else {
+        InputFocus::Editor
+    };
     ctx.st.caret_blink_at = Instant::now();
     sync_discord(ctx);
 }

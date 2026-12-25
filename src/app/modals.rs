@@ -129,6 +129,69 @@ pub(crate) fn submit_modal(ctx: &mut AppCtx) {
                 Err(e) => ctx.st.show_toast(e),
             }
         }
+        ModalKind::CreateBookFromSelected(docs) => match ctx.st.vault.create_book_from_docs(&val, &docs) {
+            Ok((slug, first_doc)) => {
+                ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                ctx.st.select_mode = false;
+                ctx.st.selected_docs.clear();
+                if let Some(p) = first_doc {
+                    open_note_in_book(ctx, slug, p);
+                }
+                ctx.st.sync_dirty = true;
+                ctx.st.show_toast("Book created from selected documents");
+            }
+            Err(e) => ctx.st.show_toast(e),
+        },
+        ModalKind::AddDocToBook(doc_p) => {
+            // Pressing Enter in AddDocToBook creates a new book containing that document when typed.
+            if !val.is_empty() {
+                match ctx.st.vault.create_book_from_docs(&val, &[doc_p]) {
+                    Ok((slug, first_doc)) => {
+                        ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                        if let Some(p) = first_doc {
+                            open_note_in_book(ctx, slug, p);
+                        }
+                        ctx.st.sync_dirty = true;
+                        ctx.st.show_toast("Created book and added document");
+                    }
+                    Err(e) => ctx.st.show_toast(e),
+                }
+            }
+        }
+        ModalKind::PickDocsForBook(slug) => {
+            let q = val.to_ascii_lowercase();
+            let first = ctx
+                .st
+                .vault
+                .standalone_docs()
+                .into_iter()
+                .find(|n| q.is_empty() || n.title.to_ascii_lowercase().contains(&q) || n.stem.to_ascii_lowercase().contains(&q));
+            if let Some(doc) = first {
+                match ctx.st.vault.add_doc_ref_to_book(&slug, &doc.path) {
+                    Ok(added) => {
+                        ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                        ctx.st.sync_dirty = true;
+                        ctx.st.show_toast(if added { "Added document to book" } else { "Already in book" });
+                    }
+                    Err(e) => ctx.st.show_toast(e),
+                }
+            }
+        }
+        ModalKind::QuickOpen => {
+            let q = val.to_ascii_lowercase();
+            let found = ctx
+                .st
+                .vault
+                .notes
+                .iter()
+                .find(|n| q.is_empty() || n.title.to_ascii_lowercase().contains(&q) || n.stem.to_ascii_lowercase().contains(&q))
+                .cloned();
+            if let Some(n) = found {
+                open_note(ctx, n.path);
+            } else {
+                ctx.st.show_toast("No matching note found");
+            }
+        }
         ModalKind::SetLockPass => {
             if val.len() < 4 {
                 ctx.st.show_toast("Password needs 4+ characters");

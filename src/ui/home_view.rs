@@ -1,4 +1,6 @@
+use crate::core::vault::NoteKind;
 use crate::ui::d2d::{D2d, TextAlign};
+use crate::ui::icons::draw_kind_icon;
 use crate::ui::side_panel::draw_cover_card;
 use crate::ui::state::{AppState, HitAction, Rect};
 
@@ -78,6 +80,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         let unlocked = st.is_book_unlocked(&bk.slug);
         let sub_lbl = if bk.meta.encrypted && !unlocked {
             format!("{} ch · Locked", bk.chapter_count)
+        } else if bk.doc_ref_count > 0 {
+            format!("{} ch · +{}", bk.chapter_count, bk.doc_ref_count)
         } else {
             format!("{} ch", bk.chapter_count)
         };
@@ -98,8 +102,9 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         }
 
         // Optional chapter progress bar along bottom edge of card
-        if st.cfg.show_chapter_progress && bk.chapter_count > 0 && (!bk.meta.encrypted || unlocked) {
-            let pct = (bk.done_count as f32 / bk.chapter_count as f32).clamp(0.0, 1.0);
+        let total_items = bk.chapter_count + bk.doc_ref_count;
+        if st.cfg.show_chapter_progress && total_items > 0 && (!bk.meta.encrypted || unlocked) {
+            let pct = (bk.done_count as f32 / total_items as f32).clamp(0.0, 1.0);
             d2d.fill_rect(cr.x, cr.y + cr.h - 3.0, cr.w, 3.0, t.divider.with_alpha(0.7));
             if pct > 0.0 {
                 d2d.fill_rect(cr.x, cr.y + cr.h - 3.0, cr.w * pct, 3.0, t.settings_accent);
@@ -127,7 +132,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         .vault
         .notes
         .iter()
-        .filter(|n| n.kind != crate::core::vault::NoteKind::BookChapter)
+        .filter(|n| n.kind != NoteKind::BookChapter)
         .take(5)
         .cloned()
         .collect();
@@ -144,16 +149,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             if st.is_hovered(rr) {
                 d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
             }
-            let kind_lbl = match n.kind {
-                crate::core::vault::NoteKind::Journal => "JRN",
-                crate::core::vault::NoteKind::Story => "STY",
-                crate::core::vault::NoteKind::Script => "SCR",
-                crate::core::vault::NoteKind::Document => "DOC",
-                _ => "NOTE",
-            };
-            d2d.fill_rounded(rr.x + 6.0, rr.y + 7.0, 34.0, 16.0, 2.0, t.control_bg);
-            d2d.draw_ui_text(kind_lbl, rr.x + 6.0, rr.y + 7.0, 34.0, 16.0, 8.5, t.text_dim, true, TextAlign::Center, true);
-            d2d.draw_text(&n.title, rr.x + 48.0, rr.y, rr.w - 178.0, rr.h, 12.0, t.title_text, false, TextAlign::Left, true);
+            draw_kind_icon(d2d, n.kind, rr.x + 16.0, rr.y + 15.0, t.artist_text);
+            d2d.draw_text(&n.title, rr.x + 34.0, rr.y, rr.w - 164.0, rr.h, 12.0, t.title_text, false, TextAlign::Left, true);
             d2d.draw_ui_text(&format!("{}w", n.word_count), rr.x + rr.w - 110.0, rr.y, 72.0, rr.h, 10.5, t.text_dim, false, TextAlign::Right, true);
             let dot_r = Rect::new(rr.x + rr.w - 28.0, rr.y + 5.0, 20.0, 20.0);
             if st.is_hovered(dot_r) {

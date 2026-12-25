@@ -1,6 +1,7 @@
 use crate::core::templates::{extract_outline, section_sequence};
 use crate::core::vault::{active_image_tag_index, count_words, extract_image_tags};
 use crate::ui::d2d::{D2d, TextAlign};
+use crate::ui::icons::{draw_close_x, draw_kind_icon};
 use crate::ui::state::{AppState, HitAction, Rect, SideTab};
 
 pub const SIDE_PANEL_W: f32 = 244.0;
@@ -76,6 +77,7 @@ pub fn draw_cover_card(d2d: &mut D2d, st: &AppState, slug: &str, title: &str, su
 
 pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let t = st.theme.clone();
+    st.side_panel_rect = area;
     d2d.fill_rect(area.x, area.y, area.w, area.h, if ambient { t.side_bg.with_alpha(0.84) } else { t.side_bg });
     d2d.draw_line(area.x + 0.5, area.y, area.x + 0.5, area.y + area.h, t.divider, 1.0);
 
@@ -214,22 +216,30 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         y += 8.0;
     }
 
-    // Sibling chapters/notes
-    let is_book = st.vault.books.iter().any(|b| b.slug == entry.book_slug);
-    let hdr = if is_book { "Chapters" } else { "Connected" };
-    d2d.draw_ui_text(hdr, area.x + pad, y, cw - 40.0, 18.0, 10.5, t.text_dim, true, TextAlign::Left, true);
-    if is_book {
-        let add_r = Rect::new(area.x + area.w - pad - 24.0, y, 24.0, 18.0);
+    // Sibling chapters and bundled document tabs (scrollable for large collections).
+    let eff_book = st.effective_book_slug();
+    let is_book = eff_book.is_some();
+    let hdr = if is_book { "Chapters & Docs" } else { "Connected" };
+    d2d.draw_ui_text(hdr, area.x + pad, y, cw - 72.0, 18.0, 10.5, t.text_dim, true, TextAlign::Left, true);
+    if let Some(ref bslug) = eff_book {
+        let doc_r = Rect::new(area.x + area.w - pad - 68.0, y, 42.0, 18.0);
+        if st.is_hovered(doc_r) {
+            d2d.fill_rounded(doc_r.x, doc_r.y, doc_r.w, doc_r.h, 2.0, t.control_hover);
+        }
+        d2d.draw_ui_text("+ Doc", doc_r.x, doc_r.y, doc_r.w, doc_r.h, 9.8, t.text_muted, false, TextAlign::Center, true);
+        st.push_hit(doc_r, HitAction::PromptPickDocsForBook(bslug.clone()));
+
+        let add_r = Rect::new(area.x + area.w - pad - 22.0, y, 22.0, 18.0);
         if st.is_hovered(add_r) {
             d2d.fill_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, t.control_hover);
         }
         d2d.draw_ui_text("+", add_r.x, add_r.y, add_r.w, add_r.h, 13.0, t.title_text, true, TextAlign::Center, true);
-        st.push_hit(add_r, HitAction::PromptNewChapter(entry.book_slug.clone()));
+        st.push_hit(add_r, HitAction::PromptNewChapter(bslug.clone()));
     }
     y += 22.0;
 
-    let siblings: Vec<_> = if is_book {
-        st.vault.notes.iter().filter(|n| n.book_slug == entry.book_slug).cloned().collect()
+    let siblings: Vec<_> = if let Some(ref bslug) = eff_book {
+        st.vault.book_items(bslug)
     } else {
         let mut out = Vec::new();
         for l in &entry.links {
@@ -249,22 +259,57 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         out
     };
 
-    for sib in siblings.iter().take(10) {
-        if y + 24.0 > area.y + area.h - 10.0 {
-            break;
+    let list_top = y;
+    let list_h = (area.y + area.h - list_top - 8.0).max(24.0);
+    let row_h = 25.0;
+    let total_h = siblings.len() as f32 * row_h;
+    st.side_max_scroll = (total_h - list_h).max(0.0);
+    st.scroll_side = st.scroll_side.clamp(0.0, st.side_max_scroll);
+
+    d2d.push_clip(area.x, list_top, area.w, list_h);
+    let mut sy = list_top - st.scroll_side;
+    for sib in &siblings {
+        if sy + row_h >= list_top && sy <= list_top + list_h {
+            let rr = Rect::new(area.x + 8.0, sy, area.w - 16.0, 24.0);
+            let active = sib.path == entry.path;
+            let is_ref = eff_book.as_deref().map(|bs| sib.book_slug != bs).unwrap_or(false);
+            if active {
+                d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.playing_row_bg);
+                d2d.fill_rect(rr.x, rr.y + 4.0, 2.0, rr.h - 8.0, t.settings_accent);
+            } else if st.is_hovered(rr) {
+                d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
+            }
+            draw_kind_icon(
+                d2d,
+                sib.kind,
+                rr.x + 12.0,
+                rr.y + 12.0,
+                if active { t.title_text } else { t.text_dim },
+            );
+            let label = if sib.done { format!("✓ {}", sib.title) } else { sib.title.clone() };
+            let txt_w = if is_ref { rr.w - 46.0 } else { rr.w - 28.0 };
+            d2d.draw_ui_text(&label, rr.x + 24.0, rr.y, txt_w, rr.h, 11.0, if active { t.title_text } else { t.text_muted }, active, TextAlign::Left, true);
+            let open_act = if let Some(ref bslug) = eff_book {
+                HitAction::OpenNoteInBook(bslug.clone(), sib.path.clone())
+            } else {
+                HitAction::OpenNote(sib.path.clone())
+            };
+            st.push_hit(Rect::new(rr.x, rr.y, if is_ref { rr.w - 22.0 } else { rr.w }, rr.h), open_act);
+            if is_ref {
+                if let Some(ref bslug) = eff_book {
+                    let xr = Rect::new(rr.x + rr.w - 20.0, rr.y + 2.0, 18.0, 20.0);
+                    let xhov = st.is_hovered(xr);
+                    if st.is_hovered(rr) || xhov {
+                        draw_close_x(d2d, xr.x + 9.0, xr.y + 10.0, 3.2, if xhov { t.text_bright } else { t.text_dim });
+                    }
+                    st.push_hit(xr, HitAction::RemoveDocFromBook(bslug.clone(), sib.path.clone()));
+                    st.push_tip(xr, "Remove from book (keeps original file)");
+                }
+            }
         }
-        let rr = Rect::new(area.x + 8.0, y, area.w - 16.0, 24.0);
-        let active = sib.path == entry.path;
-        if active {
-            d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.playing_row_bg);
-        } else if st.is_hovered(rr) {
-            d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.hover_row_bg);
-        }
-        let label = if sib.done { format!("✓ {}", sib.title) } else { sib.title.clone() };
-        d2d.draw_ui_text(&label, rr.x + 8.0, rr.y, rr.w - 16.0, rr.h, 11.2, if active { t.title_text } else { t.text_muted }, active, TextAlign::Left, true);
-        st.push_hit(rr, HitAction::OpenNote(sib.path.clone()));
-        y += 25.0;
+        sy += row_h;
     }
+    d2d.pop_clip();
 }
 
 fn draw_outline_tab(

@@ -55,6 +55,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         },
         HitAction::WinClose => unsafe { let _ = DestroyWindow(ctx.hwnd); },
         HitAction::OpenNote(p) => open_note(ctx, p),
+        HitAction::OpenNoteInBook(slug, p) => open_note_in_book(ctx, slug, p),
         HitAction::OpenBook(slug) => {
             if ctx.st.vault.is_book_encrypted(&slug) && !ctx.st.book_keys.contains_key(&slug) {
                 if let Some(pass) = ctx.st.session_passphrase.clone() {
@@ -66,10 +67,10 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                     }
                 }
             }
-            if let Some(n) = ctx.st.vault.notes.iter().find(|n| n.book_slug == slug).cloned() {
-                open_note(ctx, n.path);
+            if let Some(n) = ctx.st.vault.book_items(&slug).into_iter().next() {
+                open_note_in_book(ctx, slug, n.path);
             } else {
-                ctx.st.show_toast("Book has no chapters yet");
+                ctx.st.show_toast("Book has no chapters or documents yet");
             }
         }
         HitAction::SetBookCover(slug) => {
@@ -106,6 +107,46 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         }
         HitAction::PromptDeleteBook(slug, title) => open_modal(ctx, ModalKind::ConfirmDeleteBook(slug, title), ""),
         HitAction::PromptDeleteNote(p, title) => open_modal(ctx, ModalKind::ConfirmDeleteNote(p, title), ""),
+        HitAction::PromptAddDocToBook(doc_p) => open_modal(ctx, ModalKind::AddDocToBook(doc_p), ""),
+        HitAction::AddDocToBook(slug, doc_p) => match ctx.st.vault.add_doc_ref_to_book(&slug, &doc_p) {
+            Ok(added) => {
+                ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                ctx.st.modal = None;
+                ctx.st.modal_text.clear();
+                ctx.st.input_focus = InputFocus::Editor;
+                ctx.st.sync_dirty = true;
+                ctx.st.show_toast(if added { "Added to book" } else { "Already in that book" });
+            }
+            Err(e) => ctx.st.show_toast(e),
+        },
+        HitAction::PromptPickDocsForBook(slug) => open_modal(ctx, ModalKind::PickDocsForBook(slug), ""),
+        HitAction::RemoveDocFromBook(slug, doc_p) => match ctx.st.vault.remove_doc_ref_from_book(&slug, &doc_p) {
+            Ok(true) => {
+                ctx.st.vault.reload_with_keys(&ctx.st.book_keys);
+                ctx.st.sync_dirty = true;
+                ctx.st.show_toast("Removed from book (file kept)");
+            }
+            Ok(false) => {}
+            Err(e) => ctx.st.show_toast(e),
+        },
+        HitAction::ToggleSelectMode => {
+            ctx.st.select_mode = !ctx.st.select_mode;
+            ctx.st.selected_docs.clear();
+        }
+        HitAction::ToggleSelectDoc(p) => {
+            if let Some(pos) = ctx.st.selected_docs.iter().position(|x| x == &p) {
+                ctx.st.selected_docs.remove(pos);
+            } else {
+                ctx.st.selected_docs.push(p);
+            }
+        }
+        HitAction::PromptCreateBookFromSelected => {
+            if !ctx.st.selected_docs.is_empty() {
+                let docs = ctx.st.selected_docs.clone();
+                open_modal(ctx, ModalKind::CreateBookFromSelected(docs), "");
+            }
+        }
+        HitAction::PromptQuickOpen => open_modal(ctx, ModalKind::QuickOpen, ""),
         HitAction::ToggleNoteDone(p) => {
             if ctx.st.active_note.as_ref() == Some(&p) && ctx.st.editor_dirty {
                 save_active(ctx, false);
@@ -182,15 +223,32 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.flow.active = false;
             ctx.st.flow.clear_runtime();
             ctx.st.editor_mode = m;
+            ctx.st.editor_toolbar_open = false;
             ctx.st.editor_scroll = 0.0;
             if m == EditorMode::Write {
                 ctx.st.input_focus = InputFocus::Editor;
             }
         }
+        HitAction::ToggleEditorToolbar => {
+            ctx.st.editor_toolbar_open = !ctx.st.editor_toolbar_open;
+        }
+        HitAction::ToggleTaskCheckbox(line_idx) => {
+            if let Some(updated) = crate::core::markdown::toggle_task_line(&ctx.st.editor_text, line_idx) {
+                ctx.st.push_undo();
+                ctx.st.editor_text = updated;
+                ctx.st.editor_dirty = true;
+                ctx.st.last_edit_at = Some(Instant::now());
+                save_active(ctx, false);
+            }
+        }
+        HitAction::ApplyAutocomplete(idx) => {
+            apply_autocomplete_idx(ctx, idx);
+        }
         HitAction::ToggleChatMode => {
             if !ctx.st.cfg.flow_enabled {
                 return;
             }
+            ctx.st.editor_toolbar_open = false;
             if ctx.st.flow.active {
                 flush_pending_flow(ctx);
                 ctx.st.flow.active = false;
@@ -254,6 +312,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::FormatBold => wrap_selection(ctx, "**", "**"),
         HitAction::FormatItalic => wrap_selection(ctx, "*", "*"),
         HitAction::FormatHighlight => wrap_selection(ctx, "==", "=="),
+        HitAction::FormatCode => wrap_selection(ctx, "`", "`"),
         HitAction::FormatH1 => prefix_current_line(ctx, "# "),
         HitAction::FormatH2 => prefix_current_line(ctx, "## "),
         HitAction::FormatQuote => prefix_current_line(ctx, "> "),
@@ -261,6 +320,18 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::FormatNumbered => prefix_current_line(ctx, "1. "),
         HitAction::FormatCheck => prefix_current_line(ctx, "- [ ] "),
         HitAction::InsertDivider => replace_selection(ctx, "\n---\n"),
+        HitAction::InsertTable => {
+            replace_selection(ctx, "\n| Column A | Column B |\n| :--- | :--- |\n| Value 1 | Value 2 |\n");
+            ctx.st.editor_toolbar_open = false;
+        }
+        HitAction::InsertCallout => {
+            replace_selection(ctx, "\n> [!NOTE] Note\n> \n");
+            ctx.st.editor_toolbar_open = false;
+        }
+        HitAction::InsertCodeBlock => {
+            replace_selection(ctx, "\n```rust\n\n```\n");
+            ctx.st.editor_toolbar_open = false;
+        }
         HitAction::InsertDate => replace_selection(ctx, &now_stamp()),
         HitAction::InsertLink => wrap_selection(ctx, "[[", "]]"),
         HitAction::AttachImage => {
@@ -322,7 +393,10 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.caret_blink_at = Instant::now();
             }
         }
-        HitAction::SaveNow => save_active(ctx, true),
+        HitAction::SaveNow => {
+            ctx.st.editor_toolbar_open = false;
+            save_active(ctx, true);
+        }
 
         HitAction::SetBoardMode(m) => ctx.st.board_mode = m,
         HitAction::SetBoardTool(t) => ctx.st.board_tool = t,

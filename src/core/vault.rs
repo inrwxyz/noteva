@@ -31,6 +31,7 @@ pub struct BookMeta {
     pub enc_salt_b64: Option<String>,
     pub sync_enabled: bool,
     pub word_goal: usize,
+    pub doc_refs: Vec<String>,
 }
 
 impl Default for BookMeta {
@@ -44,6 +45,7 @@ impl Default for BookMeta {
             enc_salt_b64: None,
             sync_enabled: false,
             word_goal: 500,
+            doc_refs: Vec::new(),
         }
     }
 }
@@ -53,6 +55,7 @@ pub struct BookInfo {
     pub slug: String,
     pub meta: BookMeta,
     pub chapter_count: usize,
+    pub doc_ref_count: usize,
     pub done_count: usize,
     pub total_words: usize,
     pub cover_path: Option<PathBuf>,
@@ -517,6 +520,7 @@ impl Vault {
                     slug,
                     meta,
                     chapter_count: ch_count,
+                    doc_ref_count: 0,
                     done_count,
                     total_words,
                     cover_path,
@@ -561,6 +565,26 @@ impl Vault {
                     self.scan_md_dir(&p, NoteKind::General, name, name, book_keys);
                 }
             }
+        }
+
+        // Resolve bundled document reference counts and include their words/done status on books.
+        for b in &mut self.books {
+            let mut ref_count = 0usize;
+            let mut extra_words = 0usize;
+            let mut extra_done = 0usize;
+            for rel in &b.meta.doc_refs {
+                let target = self.root.join(Path::new(rel));
+                if let Some(note) = self.notes.iter().find(|n| n.path == target) {
+                    ref_count += 1;
+                    extra_words += note.word_count;
+                    if note.done {
+                        extra_done += 1;
+                    }
+                }
+            }
+            b.doc_ref_count = ref_count;
+            b.total_words += extra_words;
+            b.done_count += extra_done;
         }
     }
 
@@ -1153,6 +1177,25 @@ impl Vault {
             }
         }
         fs::rename(path, &dst).map_err(|e| e.to_string())?;
+        // Keep any book doc_refs pointing at this document aligned across renames.
+        if let (Ok(old_rel), Ok(new_rel)) = (path.strip_prefix(&self.root), dst.strip_prefix(&self.root)) {
+            let old_s = old_rel.to_string_lossy().replace('\\', "/");
+            let new_s = new_rel.to_string_lossy().replace('\\', "/");
+            let slugs: Vec<String> = self.books.iter().map(|b| b.slug.clone()).collect();
+            for slug in slugs {
+                let mut meta = self.read_book_meta(&slug);
+                let mut changed = false;
+                for r in &mut meta.doc_refs {
+                    if *r == old_s {
+                        *r = new_s.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let _ = self.write_book_meta(&slug, &meta);
+                }
+            }
+        }
         self.reload_with_keys(book_keys);
         Ok(dst)
     }
@@ -1198,18 +1241,194 @@ impl Vault {
         Ok(on)
     }
 
-    pub fn chapter_neighbors(&self, path: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
-        let Some(entry) = self.notes.iter().find(|n| n.path == path) else {
-            return (None, None);
-        };
-        if !self.books.iter().any(|b| b.slug == entry.book_slug) {
-            return (None, None);
+    pub fn relative_note_path(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        Some(rel.to_string_lossy().replace('\\', "/"))
+    }
+
+    pub fn add_doc_ref_to_book(&mut self, slug: &str, doc_path: &Path) -> Result<bool, String> {
+        let bdir = self.root.join("books").join(slug);
+        if !bdir.is_dir() {
+            return Err("Book folder not found".to_string());
         }
-        let siblings: Vec<&NoteEntry> = self
+        let rel = self
+            .relative_note_path(doc_path)
+            .ok_or("Document is outside the active vault")?;
+        if doc_path.starts_with(&bdir) {
+            return Ok(false);
+        }
+        let mut meta = self.read_book_meta(slug);
+        if meta.doc_refs.iter().any(|r| r == &rel) {
+            return Ok(false);
+        }
+        meta.doc_refs.push(rel);
+        self.write_book_meta(slug, &meta)?;
+        Ok(true)
+    }
+
+    pub fn remove_doc_ref_from_book(&mut self, slug: &str, doc_path: &Path) -> Result<bool, String> {
+        let Some(rel) = self.relative_note_path(doc_path) else {
+            return Ok(false);
+        };
+        let mut meta = self.read_book_meta(slug);
+        let before = meta.doc_refs.len();
+        meta.doc_refs.retain(|r| r != &rel);
+        if meta.doc_refs.len() == before {
+            return Ok(false);
+        }
+        self.write_book_meta(slug, &meta)?;
+        Ok(true)
+    }
+
+    /// Creates a new book referencing existing documents sequentially without duplicating files.
+    pub fn create_book_from_docs(&mut self, title: &str, doc_paths: &[PathBuf]) -> Result<(String, Option<PathBuf>), String> {
+        let clean = title.trim();
+        let name = if clean.is_empty() { "Untitled Collection" } else { clean };
+        let base_slug = slugify(name);
+        let mut slug = base_slug.clone();
+        let mut i = 2usize;
+        while self.root.join("books").join(&slug).exists() {
+            slug = format!("{base_slug}-{i}");
+            i += 1;
+        }
+        let dir = self.root.join("books").join(&slug);
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut refs = Vec::new();
+        let mut first_doc = None;
+        for p in doc_paths {
+            if let Some(rel) = self.relative_note_path(p) {
+                if p.is_file() && !refs.iter().any(|r: &String| r == &rel) {
+                    if first_doc.is_none() {
+                        first_doc = Some(p.clone());
+                    }
+                    refs.push(rel);
+                }
+            }
+        }
+        let meta = BookMeta {
+            title: name.to_string(),
+            subtitle: format!("{} bundled docs", refs.len()),
+            cover: None,
+            created: today_iso(),
+            doc_refs: refs,
+            ..Default::default()
+        };
+        self.write_book_meta(&slug, &meta)?;
+        Ok((slug, first_doc))
+    }
+
+    /// Returns a book's own chapters followed by resolved bundled document references in order.
+    pub fn book_items(&self, slug: &str) -> Vec<NoteEntry> {
+        let mut out: Vec<NoteEntry> = self
             .notes
             .iter()
-            .filter(|n| n.book_slug == entry.book_slug)
+            .filter(|n| n.book_slug == slug)
+            .cloned()
             .collect();
+        if let Some(bk) = self.books.iter().find(|b| b.slug == slug) {
+            for rel in &bk.meta.doc_refs {
+                let target = self.root.join(Path::new(rel));
+                if let Some(note) = self.notes.iter().find(|n| n.path == target) {
+                    if !out.iter().any(|x| x.path == note.path) {
+                        out.push(note.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn standalone_docs(&self) -> Vec<NoteEntry> {
+        self.notes
+            .iter()
+            .filter(|n| n.kind != NoteKind::BookChapter)
+            .cloned()
+            .collect()
+    }
+
+    pub fn script_notes(&self) -> Vec<NoteEntry> {
+        self.notes
+            .iter()
+            .filter(|n| n.kind == NoteKind::Script)
+            .cloned()
+            .collect()
+    }
+
+    pub fn all_vault_tags(&self, book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) -> Vec<String> {
+        let mut all = Vec::new();
+        for n in &self.notes {
+            if n.encrypted && !book_keys.contains_key(&n.book_slug) {
+                continue;
+            }
+            if let Ok(text) = self.read_note_with_keys(&n.path, book_keys) {
+                for tg in crate::core::markdown::collect_tags_from_text(&text) {
+                    if !all.iter().any(|e: &String| e.eq_ignore_ascii_case(&tg)) {
+                        all.push(tg);
+                    }
+                }
+            }
+        }
+        all.sort_by_key(|a| a.to_ascii_lowercase());
+        all
+    }
+
+    pub fn list_attachments_for_note(&self, note_path: Option<&Path>) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut push_dir = |dir: &Path, strip_enc: bool| {
+            let Ok(rd) = fs::read_dir(dir) else {
+                return;
+            };
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let raw_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                let name = if strip_enc {
+                    raw_name.strip_suffix(".enc").unwrap_or(raw_name)
+                } else {
+                    raw_name
+                };
+                if !name.is_empty() && !out.iter().any(|x: &String| x == name) {
+                    out.push(name.to_string());
+                }
+            }
+        };
+        if let Some(np) = note_path {
+            if let Some(slug) = self.book_slug_for_path(np) {
+                if self.is_book_encrypted(&slug) {
+                    push_dir(&self.root.join("books").join(slug).join("attachments"), true);
+                }
+            }
+        }
+        push_dir(&self.root.join("assets").join("attachments"), false);
+        out.sort();
+        out
+    }
+
+    pub fn chapter_neighbors(&self, path: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+        self.chapter_neighbors_in_book(path, None)
+    }
+
+    pub fn chapter_neighbors_in_book(
+        &self,
+        path: &Path,
+        active_book_slug: Option<&str>,
+    ) -> (Option<PathBuf>, Option<PathBuf>) {
+        let slug = active_book_slug
+            .filter(|s| self.books.iter().any(|b| b.slug == *s))
+            .map(str::to_string)
+            .or_else(|| {
+                self.notes
+                    .iter()
+                    .find(|n| n.path == path)
+                    .filter(|n| self.books.iter().any(|b| b.slug == n.book_slug))
+                    .map(|n| n.book_slug.clone())
+            });
+        let Some(slug) = slug else {
+            return (None, None);
+        };
+        let siblings = self.book_items(&slug);
         let Some(idx) = siblings.iter().position(|n| n.path == path) else {
             return (None, None);
         };

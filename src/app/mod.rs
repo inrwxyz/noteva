@@ -12,11 +12,12 @@ pub(crate) use editor_input::*;
 #[allow(unused_imports)]
 pub(crate) use modals::*;
 pub use notes_ops::{exit_cleanup, preload_covers, sync_discord};
-pub(crate) use notes_ops::{lock_all_and_zeroize, open_note, save_active};
+pub(crate) use notes_ops::{lock_all_and_zeroize, open_note, open_note_in_book, save_active};
 pub use wndproc::wnd_proc;
 
 #[allow(unused_imports)]
 pub(crate) use overlays::*;
+pub use overlays::render_ui_to_d2d;
 pub(crate) use crate::core::config::BgStyle;
 pub(crate) use crate::core::crypto::{
     export_encrypted_backup, hash_passphrase, restore_encrypted_backup, verify_passphrase,
@@ -57,7 +58,8 @@ pub(crate) use windows::Win32::UI::Input::Ime::{
 };
 pub(crate) use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_A, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_F11, VK_H, VK_HOME, VK_I, VK_LEFT, VK_RETURN, VK_RIGHT,
+    VK_DOWN, VK_E, VK_END, VK_ESCAPE, VK_F11, VK_H, VK_HOME, VK_I, VK_K, VK_LEFT, VK_N, VK_O,
+    VK_OEM_2, VK_P, VK_RETURN, VK_RIGHT,
     VK_S, VK_SHIFT, VK_TAB, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 pub(crate) use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, DragQueryPoint, ShellExecuteW, HDROP};

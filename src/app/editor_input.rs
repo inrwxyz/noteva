@@ -246,6 +246,33 @@ pub(crate) fn handle_dropped_files(ctx: &mut AppCtx, paths: Vec<PathBuf>, drop_x
     }
 }
 
+pub(crate) fn apply_autocomplete_idx(ctx: &mut AppCtx, idx: usize) -> bool {
+    let Some((trig, items)) = crate::ui::editor::current_autocomplete(&ctx.st) else {
+        return false;
+    };
+    let Some(item) = items.get(idx).or_else(|| items.first()) else {
+        return false;
+    };
+    ctx.st.popup_selected = 0;
+    match item.action {
+        crate::core::autocomplete::SlashAction::InsertText => {
+            replace_char_range(ctx, trig.start_char, trig.end_char - trig.start_char, &item.replacement);
+        }
+        crate::core::autocomplete::SlashAction::InsertDate => {
+            let stamp = now_stamp();
+            replace_char_range(ctx, trig.start_char, trig.end_char - trig.start_char, &stamp);
+        }
+        crate::core::autocomplete::SlashAction::OpenLink => {
+            replace_char_range(ctx, trig.start_char, trig.end_char - trig.start_char, "[[");
+        }
+        crate::core::autocomplete::SlashAction::AttachImage => {
+            replace_char_range(ctx, trig.start_char, trig.end_char - trig.start_char, "");
+            handle_action(ctx, HitAction::AttachImage);
+        }
+    }
+    true
+}
+
 pub(crate) fn replace_char_range(ctx: &mut AppCtx, start_char: usize, len_char: usize, repl: &str) {
     ctx.st.push_undo();
     let ba = char_to_byte(&ctx.st.editor_text, start_char);

@@ -23,7 +23,6 @@ const QUOTES: &[&str] = &[
 const NUDGES: &[&str] = &[
     "Keep going…",
     "Next thought…",
-    "Tarpor?",
     "Added cleanly.",
     "Noted.",
     "Continue…",
@@ -31,6 +30,7 @@ const NUDGES: &[&str] = &[
     "Captured.",
     "What happened next?",
     "Stay in flow…",
+    "Ready for the next line.",
 ];
 
 pub struct FlowState {
@@ -137,8 +137,9 @@ fn is_markdown_prefixed(line: &str) -> bool {
             && line.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(". ")
 }
 
-/// Deterministic offline Markdown organizer: preserves user wording while cleaning spacing,
-/// turning `todo:`/`task:`/`[] ` into checklists, and capitalizing plain sentence starts.
+/// Deterministic offline Markdown organizer: preserves user wording verbatim while cleaning
+/// whitespace, structuring task/Q&A prefixes, and capitalizing plain English sentence starts.
+/// Intentionally avoids guessing commas or rewriting grammar without a language model.
 pub fn auto_organize_entry(raw: &str) -> String {
     let mut out_lines = Vec::new();
     let mut in_code = false;
@@ -169,6 +170,30 @@ pub fn auto_organize_entry(raw: &str) -> String {
             let body = trimmed[offset..].trim();
             if !body.is_empty() {
                 out_lines.push(format!("- [ ] {}", capitalize_first(body)));
+                continue;
+            }
+        }
+        if let Some(rest) = low.strip_prefix("note:") {
+            let offset = trimmed.len() - rest.len();
+            let body = trimmed[offset..].trim();
+            if !body.is_empty() {
+                out_lines.push(format!("> [!NOTE] Note\n> {}", capitalize_first(body)));
+                continue;
+            }
+        }
+        if let Some(rest) = low.strip_prefix("q:") {
+            let offset = trimmed.len() - rest.len();
+            let body = trimmed[offset..].trim();
+            if !body.is_empty() {
+                out_lines.push(format!("**Q:** {}", capitalize_first(body)));
+                continue;
+            }
+        }
+        if let Some(rest) = low.strip_prefix("a:") {
+            let offset = trimmed.len() - rest.len();
+            let body = trimmed[offset..].trim();
+            if !body.is_empty() {
+                out_lines.push(format!("**A:** {}", capitalize_first(body)));
                 continue;
             }
         }
@@ -255,7 +280,7 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
                 d2d.fill_circle(cx, py + 10.0, 2.4, t.title_text.with_alpha(s * fade));
             }
             d2d.draw_ui_text(
-                "Organizing…",
+                "Thinking…",
                 bar_x + 34.0,
                 py,
                 110.0,

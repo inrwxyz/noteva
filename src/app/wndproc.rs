@@ -141,6 +141,12 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if ctx.st.input_focus == InputFocus::TitleEdit && !ctx.st.title_edit_rect.contains(x, y) {
                 commit_title_edit(ctx);
             }
+            if ctx.st.editor_toolbar_open
+                && !ctx.st.toolbar_toggle_rect.contains(x, y)
+                && !ctx.st.toolbar_popover_rect.contains(x, y)
+            {
+                ctx.st.editor_toolbar_open = false;
+            }
             for (r, act) in ctx.st.hit_zones.clone().into_iter().rev() {
                 if r.contains(x, y) {
                     handle_action(ctx, act);
@@ -309,6 +315,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             let step = delta * 44.0;
             ctx.st.touch_activity();
             match ctx.st.view {
+                View::Write | View::Home if ctx.st.side_panel_rect.contains(ctx.st.hover_x, ctx.st.hover_y) => {
+                    ctx.st.scroll_side = (ctx.st.scroll_side - step).clamp(0.0, ctx.st.side_max_scroll);
+                }
                 View::Write => ctx.st.editor_scroll = (ctx.st.editor_scroll - step).clamp(0.0, ctx.st.editor_max_scroll),
                 View::Settings => ctx.st.scroll_settings = (ctx.st.scroll_settings - step).clamp(0.0, ctx.st.settings_max_scroll),
                 View::Books | View::Journal => ctx.st.scroll_list = (ctx.st.scroll_list - step).max(0.0),
@@ -416,8 +425,13 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if vk == VK_ESCAPE.0 {
                 if ctx.st.ctx_menu.is_some() {
                     ctx.st.ctx_menu = None;
+                } else if ctx.st.editor_toolbar_open {
+                    ctx.st.editor_toolbar_open = false;
                 } else if ctx.st.modal.is_some() {
                     handle_action(ctx, HitAction::ModalCancel);
+                } else if ctx.st.select_mode {
+                    ctx.st.select_mode = false;
+                    ctx.st.selected_docs.clear();
                 } else if ctx.st.input_focus == InputFocus::TitleEdit {
                     ctx.st.input_focus = InputFocus::Editor;
                 } else if ctx.st.focus_mode {
@@ -427,6 +441,31 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 }
                 req_redraw(hwnd);
                 return LRESULT(0);
+            }
+            if ctrl && !ctx.st.locked && ctx.st.modal.is_none() {
+                if vk == VK_P.0 || vk == VK_O.0 {
+                    open_modal(ctx, ModalKind::QuickOpen, "");
+                    req_redraw(hwnd);
+                    return LRESULT(0);
+                }
+                if vk == VK_N.0 {
+                    open_modal(ctx, ModalKind::NewDocument, "");
+                    req_redraw(hwnd);
+                    return LRESULT(0);
+                }
+                if vk == VK_E.0 && ctx.st.view == View::Write {
+                    let next = if ctx.st.editor_mode == EditorMode::Read {
+                        EditorMode::Write
+                    } else {
+                        EditorMode::Read
+                    };
+                    handle_action(ctx, HitAction::SetEditorMode(next));
+                    return LRESULT(0);
+                }
+                if vk == VK_C.0 && shift && ctx.st.view == View::Write && ctx.st.cfg.flow_enabled {
+                    handle_action(ctx, HitAction::ToggleChatMode);
+                    return LRESULT(0);
+                }
             }
 
             if ctx.st.locked {
@@ -539,6 +578,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     x if x == VK_B.0 => wrap_selection(ctx, "**", "**"),
                     x if x == VK_I.0 => wrap_selection(ctx, "*", "*"),
                     x if x == VK_H.0 => wrap_selection(ctx, "==", "=="),
+                    x if x == VK_K.0 => wrap_selection(ctx, "[[", "]]"),
+                    x if x == VK_OEM_2.0 => replace_selection(ctx, "/"),
                     x if x == VK_A.0 => {
                         ctx.st.sel_anchor = 0;
                         ctx.st.caret = len;
@@ -587,6 +628,29 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 }
                 req_redraw(hwnd);
                 return LRESULT(0);
+            }
+
+            if let Some((_trig, items)) = crate::ui::editor::current_autocomplete(&ctx.st) {
+                if vk == VK_UP.0 {
+                    ctx.st.popup_selected = if ctx.st.popup_selected == 0 {
+                        items.len().saturating_sub(1)
+                    } else {
+                        ctx.st.popup_selected - 1
+                    };
+                    req_redraw(hwnd);
+                    return LRESULT(0);
+                }
+                if vk == VK_DOWN.0 {
+                    ctx.st.popup_selected = (ctx.st.popup_selected + 1) % items.len().max(1);
+                    req_redraw(hwnd);
+                    return LRESULT(0);
+                }
+                if vk == VK_RETURN.0 || vk == VK_TAB.0 {
+                    if apply_autocomplete_idx(ctx, ctx.st.popup_selected) {
+                        req_redraw(hwnd);
+                        return LRESULT(0);
+                    }
+                }
             }
 
             match vk {
@@ -792,9 +856,11 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 }
                 dirty = true;
             }
-            let writing_now = ctx.st.cfg.writing_buddy_enabled && ctx.st.is_writing_active();
-            if writing_now {
-                ctx.st.write_phase += 0.18;
+            let cstate = ctx.st.companion_state();
+            let anim_companion = ctx.st.cfg.writing_buddy_enabled
+                && matches!(cstate, crate::ui::state::CompanionState::Writing | crate::ui::state::CompanionState::Thinking);
+            if anim_companion {
+                ctx.st.write_phase += if cstate == crate::ui::state::CompanionState::Thinking { 0.10 } else { 0.18 };
                 ctx.st.write_buddy_was_active = true;
                 dirty = true;
             } else if ctx.st.write_buddy_was_active {
