@@ -141,6 +141,7 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         graph_show_arrows: true,
         graph_group_by_kind: true,
         graph_node_scale: 1.0,
+        graph_link_dist: 135.0,
         input_focus: InputFocus::None,
         modal: None,
         modal_text: String::new(),
@@ -521,6 +522,21 @@ fn main() {
     st.editor_toolbar_open = false;
     st.side_tab = SideTab::Info;
 
+    // 16. Local Graph scope with custom Color Group filter and Forces inspector controls.
+    st.view = View::Board;
+    st.board_mode = BoardMode::Graph;
+    st.graph_scope = GraphScope::Local;
+    st.graph_filters_open = true;
+    st.cfg.graph_groups = vec![noteva::core::config::GraphGroup {
+        query: "tag:rust".to_string(),
+        color_idx: 3,
+    }];
+    st.active_note = Some(rich_doc.clone());
+    snap("16_graph_local_groups", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AddGraphGroup)));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::GraphAdjLinkDist(_))));
+    st.cfg.graph_groups.clear();
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -581,6 +597,7 @@ fn name_to_static(s: &str) -> &'static str {
         "13_board_canvas" => "13_board_canvas",
         "14_board_graph_filters" => "14_board_graph_filters",
         "15_color_picker" => "15_color_picker",
+        "16_graph_local_groups" => "16_graph_local_groups",
         _ => "scene",
     }
 }

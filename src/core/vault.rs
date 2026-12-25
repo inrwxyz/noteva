@@ -72,6 +72,7 @@ pub struct NoteEntry {
     pub date: String,
     pub word_count: usize,
     pub links: Vec<String>,
+    pub tags: Vec<String>,
     pub encrypted: bool,
     pub done: bool,
     pub external: bool,
@@ -169,23 +170,73 @@ pub fn toggle_done_marker(text: &str) -> String {
 
 pub fn extract_wikilinks(text: &str) -> Vec<String> {
     let mut links = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("[[") {
-        // Skip image embeds formatted as ![[file.png]] when collecting note links.
-        if start > 0 && rest.as_bytes()[start - 1] == b'!' {
-            rest = &rest[start + 2..];
+    let mut in_fence = false;
+    let mut in_frontmatter = false;
+    let mut saw_first_line = false;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !saw_first_line {
+            saw_first_line = true;
+            if trimmed == "---" {
+                in_frontmatter = true;
+                continue;
+            }
+        } else if in_frontmatter {
+            if trimmed == "---" || trimmed == "..." {
+                in_frontmatter = false;
+            }
             continue;
         }
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("]]") else {
-            break;
-        };
-        let raw = after[..end].trim();
-        let target = raw.split('|').next().unwrap_or(raw).trim();
-        if !target.is_empty() && !links.iter().any(|l: &String| l.eq_ignore_ascii_case(target)) {
-            links.push(target.to_string());
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
         }
-        rest = &after[end + 2..];
+        if in_fence {
+            continue;
+        }
+
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        let mut code_ticks = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'`' {
+                let mut run = 0usize;
+                while i + run < bytes.len() && bytes[i + run] == b'`' {
+                    run += 1;
+                }
+                if code_ticks == 0 {
+                    code_ticks = run;
+                } else if run == code_ticks {
+                    code_ticks = 0;
+                }
+                i += run;
+                continue;
+            }
+            if code_ticks == 0 && bytes[i] == b'[' && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+                // Skip image embeds formatted as ![[file.png]] when collecting note links.
+                if i > 0 && bytes[i - 1] == b'!' {
+                    i += 2;
+                    continue;
+                }
+                let after = &line[i + 2..];
+                if let Some(end) = after.find("]]") {
+                    let raw = after[..end].trim();
+                    let target = raw.split('|').next().unwrap_or(raw).trim();
+                    if !target.is_empty()
+                        && !target.contains('`')
+                        && !links.iter().any(|l: &String| l.eq_ignore_ascii_case(target))
+                    {
+                        links.push(target.to_string());
+                    }
+                    i += 2 + end + 2;
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            i += 1;
+        }
     }
     links
 }
@@ -779,6 +830,7 @@ impl Vault {
         let date = parse_date_from_stem_or_meta(&stem);
         let word_count = count_words(&content);
         let links = extract_wikilinks(&content);
+        let tags = crate::core::markdown::collect_tags_from_text(&content);
         let done = is_note_done(&content);
         self.notes.push(NoteEntry {
             path: path.to_path_buf(),
@@ -790,6 +842,7 @@ impl Vault {
             date,
             word_count,
             links,
+            tags,
             encrypted,
             done,
             external,

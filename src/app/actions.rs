@@ -240,7 +240,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.focus_mode = false;
             ctx.st.view = View::Board;
             ctx.st.board_mode = BoardMode::Graph;
-            ctx.st.graph_scope = GraphScope::CurrentBook;
+            ctx.st.graph_scope = GraphScope::Local;
         }
         HitAction::OpenSideTab(tab) => {
             ctx.st.side_tab = tab;
@@ -584,6 +584,22 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         }
         HitAction::GraphAdjNodeSize(delta) => {
             ctx.st.graph_node_scale = (ctx.st.graph_node_scale + delta as f32 * 0.1).clamp(0.7, 1.6);
+        }
+        HitAction::GraphAdjLinkDist(delta) => {
+            ctx.st.graph_link_dist = (ctx.st.graph_link_dist + delta as f32 * 15.0).clamp(75.0, 240.0);
+        }
+        HitAction::AddGraphGroup => open_modal(ctx, ModalKind::NewGraphGroup, ""),
+        HitAction::RemoveGraphGroup(idx) => {
+            if idx < ctx.st.cfg.graph_groups.len() {
+                ctx.st.cfg.graph_groups.remove(idx);
+                ctx.st.cfg.save();
+            }
+        }
+        HitAction::CycleGraphGroupColor(idx) => {
+            if let Some(g) = ctx.st.cfg.graph_groups.get_mut(idx) {
+                g.color_idx = (g.color_idx + 1) % 6;
+                ctx.st.cfg.save();
+            }
         }
         HitAction::SetBoardTool(t) => ctx.st.board_tool = t,
         HitAction::SetBoardColor(idx) => ctx.st.board_color_idx = idx % 6,

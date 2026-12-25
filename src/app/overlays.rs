@@ -235,6 +235,7 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
         ModalKind::RestoreBackup(_) => ("Enter Backup Passphrase", "Restores files safely into active vault.", true),
         ModalKind::LinkNoteFromGraph(_) => ("Connect Note", "Type target note title or filename stem to add [[link]].", false),
         ModalKind::EditCanvasCard(_) => ("Edit Canvas Card", "Use \"Title | Short description\" to update both.", false),
+        ModalKind::NewGraphGroup => ("New Color Group", "Filter by tag:name, path:folder, or title keyword.", false),
         _ => ("", "", false),
     };
     d2d.draw_ui_text(title, mx + 20.0, my + 14.0, mw - 40.0, 22.0, 13.0, t.title_text, true, TextAlign::Left, true);

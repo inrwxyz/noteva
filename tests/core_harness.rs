@@ -298,3 +298,68 @@ fn overlapping_and_mirrored_external_folders_never_duplicate_notes() {
 
     let _ = fs::remove_dir_all(&parent);
 }
+
+#[test]
+fn graph_local_scope_groups_layout_and_clean_wikilinks() {
+    use noteva::core::config::GraphGroup;
+    use noteva::core::vault::extract_wikilinks;
+    use noteva::ui::board_view::{compute_graph_layout, filter_graph_notes, graph_group_color_idx};
+    use noteva::ui::state::GraphScope;
+
+    let sample = "\
+---
+links: [[frontmatter-ignored]]
+---
+Use `[[inline-code-ignored]]` in prose.
+```
+[[fenced-ignored]]
+```
+Real link to [[01-beginnings|Beginnings]] and ![[shot.png]].
+";
+    let parsed_links = extract_wikilinks(sample);
+    assert_eq!(parsed_links, vec!["01-beginnings".to_string()]);
+
+    let dir = temp_vault("graph_local");
+    let mut v = Vault::open(dir.clone());
+    let a = v.create_typed_note(NoteKind::Document, "Center Note", false).unwrap();
+    let b = v.create_typed_note(NoteKind::Document, "Outgoing Target", false).unwrap();
+    let c = v.create_typed_note(NoteKind::Document, "Incoming Source", false).unwrap();
+    let d = v.create_typed_note(NoteKind::Document, "Unrelated Island", false).unwrap();
+    v.save_note_with_keys(&a, "# Center Note\nLinks to [[outgoing-target]] #rust", &HashMap::new()).unwrap();
+    v.save_note_with_keys(&b, "# Outgoing Target\nLeaf note.", &HashMap::new()).unwrap();
+    v.save_note_with_keys(&c, "# Incoming Source\nPoints to [[center-note]].", &HashMap::new()).unwrap();
+    v.save_note_with_keys(&d, "# Unrelated Island\nStandalone.", &HashMap::new()).unwrap();
+    v.reload();
+
+    let local = filter_graph_notes(&v.notes, GraphScope::Local, Some(&a), "", true);
+    let titles: Vec<&str> = local.iter().map(|n| n.title.as_str()).collect();
+    assert!(titles.contains(&"Center Note"));
+    assert!(titles.contains(&"Outgoing Target"));
+    assert!(titles.contains(&"Incoming Source"));
+    assert!(!titles.contains(&"Unrelated Island"));
+
+    let groups = vec![
+        GraphGroup { query: "tag:rust".into(), color_idx: 3 },
+        GraphGroup { query: "path:documents".into(), color_idx: 4 },
+        GraphGroup { query: "island".into(), color_idx: 2 },
+    ];
+    let n_a = v.notes.iter().find(|n| n.path == a).unwrap();
+    let n_d = v.notes.iter().find(|n| n.path == d).unwrap();
+    assert_eq!(graph_group_color_idx(n_a, &groups), Some(3));
+    assert_eq!(graph_group_color_idx(n_d, &groups), Some(4));
+
+    let edges: Vec<(usize, usize)> = (0..13).map(|i| (i, (i + 1) % 14)).collect();
+    let p1 = compute_graph_layout(14, &edges, 400.0, 260.0, 340.0, 210.0, 135.0);
+    let p2 = compute_graph_layout(14, &edges, 400.0, 260.0, 340.0, 210.0, 135.0);
+    assert_eq!(p1, p2, "graph layout must be deterministic");
+    let mut min_d = f32::MAX;
+    for i in 0..p1.len() {
+        for j in (i + 1)..p1.len() {
+            let d = ((p1[i].0 - p1[j].0).powi(2) + (p1[i].1 - p1[j].1).powi(2)).sqrt();
+            min_d = min_d.min(d);
+        }
+    }
+    assert!(min_d >= 36.0, "expected spread-out 14-node layout, min_d={min_d}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

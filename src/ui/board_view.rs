@@ -1,7 +1,211 @@
+use crate::core::config::GraphGroup;
+use crate::core::vault::NoteEntry;
 use crate::ui::d2d::{D2d, TextAlign};
 use crate::ui::icons::draw_close_x;
 use crate::ui::state::{AppState, BoardItem, BoardMode, BoardTool, GraphScope, HitAction, Rect};
 use crate::ui::theme::{Rgba, Theme};
+use std::collections::HashSet;
+use std::path::Path;
+
+pub fn note_matches_link(note: &NoteEntry, link: &str) -> bool {
+    let low = link.to_ascii_lowercase();
+    note.stem.to_ascii_lowercase() == low || note.title.to_ascii_lowercase() == low
+}
+
+pub fn filter_graph_notes(
+    all: &[NoteEntry],
+    scope: GraphScope,
+    active_path: Option<&Path>,
+    active_slug: &str,
+    show_orphans: bool,
+) -> Vec<NoteEntry> {
+    let scoped: Vec<NoteEntry> = match scope {
+        GraphScope::Local => {
+            if let Some(ap) = active_path {
+                if let Some(active) = all.iter().find(|n| n.path == ap) {
+                    let mut keep = HashSet::new();
+                    keep.insert(ap.to_path_buf());
+                    for lk in &active.links {
+                        if let Some(t) = all.iter().find(|n| note_matches_link(n, lk)) {
+                            keep.insert(t.path.clone());
+                        }
+                    }
+                    for n in all {
+                        if n.links.iter().any(|lk| note_matches_link(active, lk)) {
+                            keep.insert(n.path.clone());
+                        }
+                    }
+                    all.iter().filter(|n| keep.contains(&n.path)).cloned().collect()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            }
+        }
+        GraphScope::CurrentBook if !active_slug.is_empty() => all
+            .iter()
+            .filter(|n| n.book_slug == active_slug)
+            .cloned()
+            .collect(),
+        _ => all.to_vec(),
+    };
+
+    if show_orphans || scope == GraphScope::Local {
+        return scoped;
+    }
+    let mut connected = HashSet::new();
+    for (i, n) in scoped.iter().enumerate() {
+        for lk in &n.links {
+            if let Some(j) = scoped.iter().position(|o| note_matches_link(o, lk)) {
+                if i != j {
+                    connected.insert(i);
+                    connected.insert(j);
+                }
+            }
+        }
+    }
+    scoped
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| connected.contains(i))
+        .map(|(_, n)| n)
+        .collect()
+}
+
+pub fn graph_group_color_idx(note: &NoteEntry, groups: &[GraphGroup]) -> Option<usize> {
+    for g in groups {
+        let q = g.query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            continue;
+        }
+        if let Some(tag_q) = q.strip_prefix("tag:") {
+            let tq = tag_q.trim().trim_start_matches('#');
+            if !tq.is_empty()
+                && note.tags.iter().any(|t| {
+                    let tl = t.to_ascii_lowercase();
+                    tl == tq || tl.starts_with(&format!("{tq}/"))
+                })
+            {
+                return Some(g.color_idx);
+            }
+        } else if let Some(path_q) = q.strip_prefix("path:") {
+            let pq = path_q.trim().replace('\\', "/");
+            let np = note.path.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
+            if !pq.is_empty() && np.contains(&pq) {
+                return Some(g.color_idx);
+            }
+        } else if note.title.to_ascii_lowercase().contains(&q)
+            || note.stem.to_ascii_lowercase().contains(&q)
+            || note.book_title.to_ascii_lowercase().contains(&q)
+        {
+            return Some(g.color_idx);
+        }
+    }
+    None
+}
+
+/// Deterministic force-relaxed graph layout that spreads dense clusters without label collisions.
+pub fn compute_graph_layout(
+    count: usize,
+    edges: &[(usize, usize)],
+    cx: f32,
+    cy: f32,
+    half_w: f32,
+    half_h: f32,
+    link_dist: f32,
+) -> Vec<(f32, f32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    if count == 1 {
+        return vec![(cx, cy)];
+    }
+    let hw = half_w.max(60.0);
+    let hh = half_h.max(50.0);
+    let target = link_dist.clamp(75.0, 240.0);
+    let mut pos: Vec<(f32, f32)> = Vec::with_capacity(count);
+    let base_r = hw.min(hh);
+    if count <= 6 {
+        let r = (base_r * 0.62).max(52.0);
+        for i in 0..count {
+            let ang = (i as f32 / count as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            pos.push((cx + r * ang.cos(), cy + r * ang.sin()));
+        }
+    } else {
+        const GOLDEN: f32 = 2.399_963_2;
+        for i in 0..count {
+            let frac = ((i as f32 + 0.5) / count as f32).sqrt();
+            let ang = i as f32 * GOLDEN;
+            pos.push((cx + hw * 0.84 * frac * ang.cos(), cy + hh * 0.84 * frac * ang.sin()));
+        }
+    }
+
+    let rep_k = target * target * 0.55;
+    let iters = 48usize;
+    for step in 0..iters {
+        let cool = 1.0 - (step as f32 / iters as f32) * 0.78;
+        let mut disp = vec![(0.0_f32, 0.0_f32); count];
+
+        for i in 0..count {
+            for j in (i + 1)..count {
+                let mut dx = pos[j].0 - pos[i].0;
+                let mut dy = pos[j].1 - pos[i].1;
+                if dx.abs() < 0.01 && dy.abs() < 0.01 {
+                    dx = 0.5 + (i as f32) * 0.07;
+                    dy = 0.5;
+                }
+                let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+                let ux = dx / dist;
+                let uy = dy / dist;
+                let mut force = rep_k / (dist * dist);
+                // Extra near-field repulsion keeps node title labels separated horizontally.
+                let min_sep = if (dy).abs() < 28.0 { 104.0 } else { 70.0 };
+                if dist < min_sep {
+                    force += (min_sep - dist) * 0.28;
+                }
+                let fx = ux * force;
+                let fy = uy * force;
+                disp[i].0 -= fx;
+                disp[i].1 -= fy;
+                disp[j].0 += fx;
+                disp[j].1 += fy;
+            }
+        }
+
+        for &(u, v) in edges {
+            if u >= count || v >= count || u == v {
+                continue;
+            }
+            let dx = pos[v].0 - pos[u].0;
+            let dy = pos[v].1 - pos[u].1;
+            let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+            let pull = (dist - target) * 0.09;
+            let fx = (dx / dist) * pull;
+            let fy = (dy / dist) * pull;
+            disp[u].0 += fx;
+            disp[u].1 += fy;
+            disp[v].0 -= fx;
+            disp[v].1 -= fy;
+        }
+
+        for i in 0..count {
+            // Mild gravity keeps disconnected clusters centered inside the viewport.
+            disp[i].0 += (cx - pos[i].0) * 0.04;
+            disp[i].1 += (cy - pos[i].1) * 0.04;
+            let dlen = (disp[i].0 * disp[i].0 + disp[i].1 * disp[i].1).sqrt();
+            let max_step = 20.0 * cool;
+            let (sx, sy) = if dlen > max_step && dlen > 0.001 {
+                (disp[i].0 / dlen * max_step, disp[i].1 / dlen * max_step)
+            } else {
+                disp[i]
+            };
+            pos[i].0 = (pos[i].0 + sx).clamp(cx - hw, cx + hw);
+            pos[i].1 = (pos[i].1 + sy).clamp(cy - hh, cy + hh);
+        }
+    }
+    pos
+}
 
 pub const ERASER_RADIUS: f32 = 14.0;
 const ERASE_SAMPLE_STEP: f32 = 3.0;
@@ -200,21 +404,28 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         area.y + 80.0
     } else {
         // Graph scope toggle + manual link button
-        let all_r = Rect::new(rx - 40.0, ty + 2.0, 40.0, 24.0);
-        rx -= 44.0;
-        let bk_r = Rect::new(rx - 46.0, ty + 2.0, 46.0, 24.0);
+        let all_r = Rect::new(rx - 36.0, ty + 2.0, 36.0, 24.0);
+        rx -= 40.0;
+        let bk_r = Rect::new(rx - 42.0, ty + 2.0, 42.0, 24.0);
+        rx -= 46.0;
+        let loc_r = Rect::new(rx - 46.0, ty + 2.0, 46.0, 24.0);
         rx -= 52.0;
         let flt_r = Rect::new(rx - 54.0, ty + 2.0, 54.0, 24.0);
         rx -= 60.0;
+        let is_loc = st.graph_scope == GraphScope::Local;
         let is_bk = st.graph_scope == GraphScope::CurrentBook;
+        let is_all = st.graph_scope == GraphScope::AllVault;
         d2d.fill_rounded(flt_r.x, flt_r.y, flt_r.w, flt_r.h, 2.0, if st.graph_filters_open { t.control_active } else { t.control_bg });
         d2d.stroke_rounded(flt_r.x, flt_r.y, flt_r.w, flt_r.h, 2.0, if st.graph_filters_open { t.border_focus } else { t.divider }, 1.0);
         d2d.draw_ui_text("Filters", flt_r.x, flt_r.y, flt_r.w, flt_r.h, 10.4, if st.graph_filters_open { t.settings_accent } else { t.text_muted }, st.graph_filters_open, TextAlign::Center, true);
+        d2d.fill_rounded(loc_r.x, loc_r.y, loc_r.w, loc_r.h, 2.0, if is_loc { t.control_active } else { t.control_bg });
+        d2d.draw_ui_text("Local", loc_r.x, loc_r.y, loc_r.w, loc_r.h, 10.4, if is_loc { t.text_bright } else { t.text_muted }, is_loc, TextAlign::Center, true);
         d2d.fill_rounded(bk_r.x, bk_r.y, bk_r.w, bk_r.h, 2.0, if is_bk { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text("Book", bk_r.x, bk_r.y, bk_r.w, bk_r.h, 10.6, if is_bk { t.text_bright } else { t.text_muted }, is_bk, TextAlign::Center, true);
-        d2d.fill_rounded(all_r.x, all_r.y, all_r.w, all_r.h, 2.0, if !is_bk { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text("All", all_r.x, all_r.y, all_r.w, all_r.h, 10.6, if !is_bk { t.text_bright } else { t.text_muted }, !is_bk, TextAlign::Center, true);
+        d2d.draw_ui_text("Book", bk_r.x, bk_r.y, bk_r.w, bk_r.h, 10.4, if is_bk { t.text_bright } else { t.text_muted }, is_bk, TextAlign::Center, true);
+        d2d.fill_rounded(all_r.x, all_r.y, all_r.w, all_r.h, 2.0, if is_all { t.control_active } else { t.control_bg });
+        d2d.draw_ui_text("All", all_r.x, all_r.y, all_r.w, all_r.h, 10.4, if is_all { t.text_bright } else { t.text_muted }, is_all, TextAlign::Center, true);
         st.push_hit(flt_r, HitAction::ToggleGraphFilters);
+        st.push_hit(loc_r, HitAction::SetGraphScope(GraphScope::Local));
         st.push_hit(bk_r, HitAction::SetGraphScope(GraphScope::CurrentBook));
         st.push_hit(all_r, HitAction::SetGraphScope(GraphScope::AllVault));
 
@@ -292,44 +503,25 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         return;
     }
 
-    // Connectors Graph scoped to CurrentBook or AllVault with optional Filters / Groups / Display panel.
+    // Connectors Graph scoped to Local, CurrentBook, or AllVault with force layout & custom color groups.
     let active_slug = st.active_note_entry().map(|n| n.book_slug.clone()).unwrap_or_default();
-    let all_notes: Vec<_> = match st.graph_scope {
-        GraphScope::CurrentBook if !active_slug.is_empty() => st
-            .vault
-            .notes
-            .iter()
-            .filter(|n| n.book_slug == active_slug)
-            .cloned()
-            .collect(),
-        _ => st.vault.notes.clone(),
-    };
-    let mut connected_idx = std::collections::HashSet::new();
-    for (i, n) in all_notes.iter().enumerate() {
-        for lk in &n.links {
-            let low = lk.to_ascii_lowercase();
-            if let Some(j) = all_notes.iter().position(|o| o.stem.to_ascii_lowercase() == low || o.title.to_ascii_lowercase() == low) {
-                if i != j {
-                    connected_idx.insert(i);
-                    connected_idx.insert(j);
-                }
-            }
-        }
-    }
-    let notes: Vec<_> = if st.graph_show_orphans {
-        all_notes
-    } else {
-        all_notes
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| connected_idx.contains(i))
-            .map(|(_, n)| n)
-            .collect()
-    };
+    let notes = filter_graph_notes(
+        &st.vault.notes,
+        st.graph_scope,
+        st.active_note.as_deref(),
+        &active_slug,
+        st.graph_show_orphans,
+    );
 
     if notes.is_empty() {
         d2d.draw_ui_text(
-            if st.graph_show_orphans { "No notes in this view yet." } else { "No connected notes yet — enable Orphans in Filters." },
+            if st.graph_scope == GraphScope::Local {
+                "Open a note to inspect its direct links and backlinks."
+            } else if st.graph_show_orphans {
+                "No notes in this view yet."
+            } else {
+                "No connected notes yet — enable Orphans in Filters."
+            },
             canvas.x,
             canvas.y,
             canvas.w,
@@ -348,40 +540,49 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             d2d.draw_ui_text(&bar_lbl, canvas.x + 12.0, canvas.y + 8.0, 220.0, 16.0, 10.2, t.text_dim, false, TextAlign::Left, true);
         }
 
-        let cx = canvas.x + canvas.w * 0.5 - if st.graph_filters_open { 86.0 } else { 0.0 };
-        let cy = canvas.y + canvas.h * 0.5;
-        let rx_orb = (canvas.w * 0.30).max(70.0);
-        let ry_orb = (canvas.h * 0.32).max(60.0);
-        let count = notes.len();
-        let mut coords: Vec<(f32, f32)> = Vec::with_capacity(count);
-        for i in 0..count {
-            let ang = (i as f32 / count.max(1) as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            coords.push((cx + rx_orb * ang.cos(), cy + ry_orb * ang.sin()));
-        }
-
-        let nscale = st.graph_node_scale.clamp(0.7, 1.6);
+        let mut edges: Vec<(usize, usize)> = Vec::new();
         for (i, n) in notes.iter().enumerate() {
             for lk in &n.links {
-                let low = lk.to_ascii_lowercase();
-                if let Some(j) = notes.iter().position(|o| o.stem.to_ascii_lowercase() == low || o.title.to_ascii_lowercase() == low) {
-                    if i != j {
-                        let (x0, y0) = coords[i];
-                        let (x1, y1) = coords[j];
-                        let col = t.title_text.with_alpha(0.38);
-                        d2d.draw_line(x0, y0, x1, y1, col, 1.3);
-                        if st.graph_show_arrows {
-                            let dx = x1 - x0;
-                            let dy = y1 - y0;
-                            let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                            let ux = dx / len;
-                            let uy = dy / len;
-                            let tip_x = x1 - ux * (9.0 * nscale);
-                            let tip_y = y1 - uy * (9.0 * nscale);
-                            d2d.draw_line(tip_x - ux * 6.0 - uy * 3.5, tip_y - uy * 6.0 + ux * 3.5, tip_x, tip_y, col, 1.25);
-                            d2d.draw_line(tip_x - ux * 6.0 + uy * 3.5, tip_y - uy * 6.0 - ux * 3.5, tip_x, tip_y, col, 1.25);
-                        }
+                if let Some(j) = notes.iter().position(|o| note_matches_link(o, lk)) {
+                    if i != j && !edges.contains(&(i, j)) {
+                        edges.push((i, j));
                     }
                 }
+            }
+        }
+
+        let panel_reserve = if st.graph_filters_open { 216.0 } else { 0.0 };
+        let avail_w = (canvas.w - panel_reserve).max(180.0);
+        let cx = canvas.x + avail_w * 0.5;
+        let cy = canvas.y + canvas.h * 0.5;
+        let half_w = (avail_w * 0.5 - 64.0).max(56.0);
+        let half_h = (canvas.h * 0.5 - 52.0).max(48.0);
+        let coords = compute_graph_layout(
+            notes.len(),
+            &edges,
+            cx,
+            cy,
+            half_w,
+            half_h,
+            st.graph_link_dist,
+        );
+
+        let nscale = st.graph_node_scale.clamp(0.7, 1.6);
+        for &(i, j) in &edges {
+            let (x0, y0) = coords[i];
+            let (x1, y1) = coords[j];
+            let col = t.title_text.with_alpha(0.42);
+            d2d.draw_line(x0, y0, x1, y1, col, 1.3);
+            if st.graph_show_arrows {
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                let ux = dx / len;
+                let uy = dy / len;
+                let tip_x = x1 - ux * (9.0 * nscale);
+                let tip_y = y1 - uy * (9.0 * nscale);
+                d2d.draw_line(tip_x - ux * 6.0 - uy * 3.5, tip_y - uy * 6.0 + ux * 3.5, tip_x, tip_y, col, 1.25);
+                d2d.draw_line(tip_x - ux * 6.0 + uy * 3.5, tip_y - uy * 6.0 - ux * 3.5, tip_x, tip_y, col, 1.25);
             }
         }
 
@@ -394,7 +595,9 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             if active || hov {
                 d2d.stroke_circle(nx, ny, rad + 4.5, t.title_text.with_alpha(0.5), 1.2);
             }
-            let col = if active {
+            let col = if let Some(g_idx) = graph_group_color_idx(n, &st.cfg.graph_groups) {
+                active_color(&t, g_idx)
+            } else if active {
                 t.title_text
             } else if n.done {
                 t.settings_accent
@@ -414,18 +617,21 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
                 d2d.draw_lock_icon(nx + 10.0, ny - 10.0, true, t.text_muted);
             }
-            d2d.draw_ui_text(&n.title, nx - 92.0, ny + rad + 5.0, 184.0, 18.0, 10.4, if active || hov { t.text_bright } else { t.text_muted }, active, TextAlign::Center, true);
+            d2d.draw_ui_text(&n.title, nx - 82.0, ny + rad + 5.0, 164.0, 18.0, 10.2, if active || hov { t.text_bright } else { t.text_muted }, active, TextAlign::Center, true);
             st.push_hit(nr, HitAction::OpenNote(n.path.clone()));
         }
     }
 
-    // Collapsible floating Graph Inspector panel (Filters / Groups / Display).
+    // Collapsible floating Graph Inspector panel (Filters / Groups / Forces / Display).
     if st.graph_filters_open {
-        let pw = 196.0;
-        let ph = 236.0;
+        let pw = 204.0;
+        let grp_rows = st.cfg.graph_groups.len().min(6);
+        let legend_h = if st.graph_group_by_kind { 52.0 } else { 4.0 };
+        let ph = (254.0 + grp_rows as f32 * 24.0 + legend_h).min(canvas.h - 24.0).max(240.0);
         let pr = Rect::new(canvas.x + canvas.w - pw - 12.0, canvas.y + 12.0, pw, ph);
         d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 4.0, t.top_bg.with_alpha(0.95));
         d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 4.0, t.border_focus, 1.0);
+        d2d.push_clip(pr.x, pr.y, pr.w, pr.h);
         let mut py = pr.y + 10.0;
         d2d.draw_ui_text("FILTERS", pr.x + 12.0, py, pw - 24.0, 14.0, 9.2, t.text_dim, true, TextAlign::Left, true);
         py += 18.0;
@@ -437,22 +643,61 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
 
         d2d.draw_line(pr.x + 10.0, py, pr.x + pw - 10.0, py, t.divider, 1.0);
         py += 8.0;
-        d2d.draw_ui_text("GROUPS", pr.x + 12.0, py, pw - 24.0, 14.0, 9.2, t.text_dim, true, TextAlign::Left, true);
-        py += 18.0;
+        d2d.draw_ui_text("GROUPS", pr.x + 12.0, py, 90.0, 18.0, 9.2, t.text_dim, true, TextAlign::Left, true);
+        let add_g = Rect::new(pr.x + pw - 86.0, py - 2.0, 76.0, 19.0);
+        d2d.fill_rounded(add_g.x, add_g.y, add_g.w, add_g.h, 2.0, if st.is_hovered(add_g) { t.control_active } else { t.control_bg });
+        d2d.stroke_rounded(add_g.x, add_g.y, add_g.w, add_g.h, 2.0, t.divider, 1.0);
+        d2d.draw_ui_text("+ New group", add_g.x, add_g.y, add_g.w, add_g.h, 9.0, t.text_bright, false, TextAlign::Center, true);
+        st.push_hit(add_g, HitAction::AddGraphGroup);
+        py += 20.0;
+
+        for gi in 0..grp_rows {
+            let g = st.cfg.graph_groups[gi].clone();
+            let row_r = Rect::new(pr.x + 10.0, py, pw - 20.0, 21.0);
+            d2d.fill_rounded(row_r.x, row_r.y, row_r.w, row_r.h, 2.0, t.control_bg.with_alpha(0.75));
+            let dot_r = Rect::new(row_r.x + 4.0, row_r.y + 3.0, 15.0, 15.0);
+            d2d.fill_circle(dot_r.x + 7.5, dot_r.y + 7.5, 4.6, active_color(&t, g.color_idx));
+            d2d.draw_ui_text(&g.query, row_r.x + 22.0, row_r.y, row_r.w - 44.0, row_r.h, 9.8, t.text_bright, false, TextAlign::Left, true);
+            let del_r = Rect::new(row_r.x + row_r.w - 19.0, row_r.y + 2.0, 17.0, 17.0);
+            draw_close_x(d2d, del_r.x + 8.5, del_r.y + 8.5, 2.8, if st.is_hovered(del_r) { t.text_bright } else { t.text_dim });
+            st.push_hit(dot_r, HitAction::CycleGraphGroupColor(gi));
+            st.push_tip(dot_r, "Cycle group color");
+            st.push_hit(del_r, HitAction::RemoveGraphGroup(gi));
+            st.push_tip(del_r, "Remove group");
+            py += 24.0;
+        }
+
         let grp_r = Rect::new(pr.x + 10.0, py, pw - 20.0, 22.0);
         d2d.fill_rounded(grp_r.x, grp_r.y, grp_r.w, grp_r.h, 2.0, if st.graph_group_by_kind { t.control_active } else { t.control_bg });
         d2d.draw_ui_text(if st.graph_group_by_kind { "✓ Color by Kind" } else { "Color by Kind" }, grp_r.x + 8.0, grp_r.y, grp_r.w - 16.0, grp_r.h, 10.2, t.text_bright, false, TextAlign::Left, true);
         st.push_hit(grp_r, HitAction::ToggleGraphGroupColor);
         py += 26.0;
-        for (idx, lbl) in [(0usize, "Book"), (1, "Doc"), (2, "Script"), (3, "Story"), (4, "Journal")] {
-            let col_idx = idx % 2;
-            let row_idx = idx / 2;
-            let lx = pr.x + 14.0 + col_idx as f32 * 86.0;
-            let ly = py + row_idx as f32 * 16.0;
-            d2d.fill_circle(lx + 4.0, ly + 7.0, 3.2, t.tag_color(idx));
-            d2d.draw_ui_text(lbl, lx + 12.0, ly, 68.0, 14.0, 9.6, t.text_muted, false, TextAlign::Left, true);
+        if st.graph_group_by_kind {
+            for (idx, lbl) in [(0usize, "Book"), (1, "Doc"), (2, "Script"), (3, "Story"), (4, "Journal")] {
+                let col_idx = idx % 2;
+                let row_idx = idx / 2;
+                let lx = pr.x + 14.0 + col_idx as f32 * 88.0;
+                let ly = py + row_idx as f32 * 16.0;
+                d2d.fill_circle(lx + 4.0, ly + 7.0, 3.2, t.tag_color(idx));
+                d2d.draw_ui_text(lbl, lx + 12.0, ly, 68.0, 14.0, 9.6, t.text_muted, false, TextAlign::Left, true);
+            }
+            py += 50.0;
         }
-        py += 54.0;
+
+        d2d.draw_line(pr.x + 10.0, py, pr.x + pw - 10.0, py, t.divider, 1.0);
+        py += 8.0;
+        d2d.draw_ui_text("FORCES", pr.x + 12.0, py, pw - 24.0, 14.0, 9.2, t.text_dim, true, TextAlign::Left, true);
+        py += 18.0;
+        d2d.draw_ui_text(&format!("Link Dist: {}px", st.graph_link_dist.round() as i32), pr.x + 12.0, py, 114.0, 20.0, 9.8, t.text_muted, false, TextAlign::Left, true);
+        let lm = Rect::new(pr.x + pw - 62.0, py, 24.0, 20.0);
+        let lp = Rect::new(pr.x + pw - 34.0, py, 24.0, 20.0);
+        d2d.fill_rounded(lm.x, lm.y, lm.w, lm.h, 2.0, t.control_bg);
+        d2d.fill_rounded(lp.x, lp.y, lp.w, lp.h, 2.0, t.control_bg);
+        d2d.draw_ui_text("-", lm.x, lm.y, lm.w, lm.h, 12.0, t.text_bright, true, TextAlign::Center, true);
+        d2d.draw_ui_text("+", lp.x, lp.y, lp.w, lp.h, 12.0, t.text_bright, true, TextAlign::Center, true);
+        st.push_hit(lm, HitAction::GraphAdjLinkDist(-1));
+        st.push_hit(lp, HitAction::GraphAdjLinkDist(1));
+        py += 28.0;
 
         d2d.draw_line(pr.x + 10.0, py, pr.x + pw - 10.0, py, t.divider, 1.0);
         py += 8.0;
@@ -463,7 +708,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         d2d.draw_ui_text(if st.graph_show_arrows { "✓ Link Arrows" } else { "Link Arrows" }, arr_r.x + 8.0, arr_r.y, arr_r.w - 16.0, arr_r.h, 10.2, t.text_bright, false, TextAlign::Left, true);
         st.push_hit(arr_r, HitAction::ToggleGraphArrows);
         py += 26.0;
-        d2d.draw_ui_text(&format!("Node Size: {}%", (st.graph_node_scale * 100.0).round() as i32), pr.x + 12.0, py, 106.0, 20.0, 9.8, t.text_muted, false, TextAlign::Left, true);
+        d2d.draw_ui_text(&format!("Node Size: {}%", (st.graph_node_scale * 100.0).round() as i32), pr.x + 12.0, py, 114.0, 20.0, 9.8, t.text_muted, false, TextAlign::Left, true);
         let gm = Rect::new(pr.x + pw - 62.0, py, 24.0, 20.0);
         let gp = Rect::new(pr.x + pw - 34.0, py, 24.0, 20.0);
         d2d.fill_rounded(gm.x, gm.y, gm.w, gm.h, 2.0, t.control_bg);
@@ -472,6 +717,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         d2d.draw_ui_text("+", gp.x, gp.y, gp.w, gp.h, 12.0, t.text_bright, true, TextAlign::Center, true);
         st.push_hit(gm, HitAction::GraphAdjNodeSize(-1));
         st.push_hit(gp, HitAction::GraphAdjNodeSize(1));
+        d2d.pop_clip();
     }
 }
 

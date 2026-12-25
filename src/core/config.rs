@@ -93,6 +93,12 @@ pub enum FlowFeedbackStyle {
     Nudges,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphGroup {
+    pub query: String,
+    pub color_idx: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -135,6 +141,7 @@ pub struct AppConfig {
     pub last_note_path: Option<PathBuf>,
     pub window_w: i32,
     pub window_h: i32,
+    pub graph_groups: Vec<GraphGroup>,
 }
 
 impl Default for AppConfig {
@@ -179,6 +186,7 @@ impl Default for AppConfig {
             last_note_path: None,
             window_w: 1440,
             window_h: 860,
+            graph_groups: Vec::new(),
         }
     }
 }

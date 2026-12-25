@@ -387,6 +387,18 @@ pub(crate) fn submit_modal(ctx: &mut AppCtx) {
                 let _ = ctx.st.canvas.save(&ctx.st.vault.root);
             }
         }
+        ModalKind::NewGraphGroup => {
+            if !val.is_empty() {
+                let color_idx = ctx.st.cfg.graph_groups.len() % 6;
+                ctx.st.cfg.graph_groups.push(crate::core::config::GraphGroup {
+                    query: val,
+                    color_idx,
+                });
+                ctx.st.cfg.save();
+                ctx.st.graph_filters_open = true;
+                ctx.st.show_toast("Color group added");
+            }
+        }
     }
 }
 

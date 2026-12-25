@@ -195,6 +195,7 @@ fn main() {
             graph_show_arrows: true,
             graph_group_by_kind: true,
             graph_node_scale: 1.0,
+            graph_link_dist: 135.0,
             input_focus: if init_locked { InputFocus::LockPass } else { InputFocus::Editor },
             modal: None,
             modal_text: String::new(),

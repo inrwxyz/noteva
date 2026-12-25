@@ -89,6 +89,7 @@ pub enum BoardItem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphScope {
+    Local,
     CurrentBook,
     AllVault,
 }
@@ -153,6 +154,7 @@ pub enum ModalKind {
     RestoreBackup(PathBuf),
     LinkNoteFromGraph(PathBuf),
     EditCanvasCard(u64),
+    NewGraphGroup,
 }
 
 #[derive(Debug, Clone)]
@@ -286,6 +288,10 @@ pub enum HitAction {
     ToggleGraphArrows,
     ToggleGraphGroupColor,
     GraphAdjNodeSize(i8),
+    GraphAdjLinkDist(i8),
+    AddGraphGroup,
+    RemoveGraphGroup(usize),
+    CycleGraphGroupColor(usize),
 
     SettingsTab(SettingsTab),
     SetTheme(String),
@@ -442,6 +448,7 @@ pub struct AppState {
     pub graph_show_arrows: bool,
     pub graph_group_by_kind: bool,
     pub graph_node_scale: f32,
+    pub graph_link_dist: f32,
 
     // Modal, App Lock, and Per-Book In-Memory Encryption Keys
     pub input_focus: InputFocus,
