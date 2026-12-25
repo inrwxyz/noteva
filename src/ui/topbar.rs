@@ -246,65 +246,36 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
         right_edge = bud_r.x;
 
         if show_think_mode {
+            // Sleek orbiting AI-style halo + pulsing core orb for Thinking state.
             let ph = st.write_phase;
-            let hcx = bud_r.x + 10.0;
-            let hcy = bud_r.y + 14.0 + (ph * 0.9).sin() * 0.7;
-            d2d.stroke_circle(hcx, hcy, 4.4, t.text_bright, 1.3);
-            // Slightly raised gaze dots during quiet thinking pause.
-            d2d.fill_circle(hcx - 1.1, hcy - 0.9, 0.85, t.text_bright);
-            d2d.fill_circle(hcx + 1.5, hcy - 0.9, 0.85, t.text_bright);
-            if playing && st.cfg.buddy_enabled {
-                d2d.stroke_arc(hcx, hcy - 0.4, 5.5, 195.0, 150.0, t.title_text, 1.2);
-                d2d.fill_rounded(hcx - 6.3, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
-                d2d.fill_rounded(hcx + 4.3, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
-            }
-            // Three gentle rising thought dots beside the companion.
-            for i in 0..3 {
-                let s = ((ph * 1.4 - i as f32 * 0.85).sin() * 0.5 + 0.5).clamp(0.25, 1.0);
-                let dx = bud_r.x + 18.0 + i as f32 * 3.8;
-                let dy = bud_r.y + 11.5 - i as f32 * 2.2 - s * 1.2;
-                let rad = 1.05 + i as f32 * 0.28;
-                d2d.fill_circle(dx, dy, rad, t.settings_accent.with_alpha(s));
-            }
+            let ocx = bud_r.x + bud_r.w * 0.5;
+            let ocy = bud_r.y + 13.0;
+            let deg = (ph * 95.0) % 360.0;
+            let pulse = (ph * 1.9).sin() * 0.5 + 0.5;
+            d2d.stroke_circle(ocx, ocy, 7.2, t.settings_accent.with_alpha(0.22 + pulse * 0.14), 1.0);
+            d2d.stroke_arc(ocx, ocy, 7.2, deg, 120.0, t.settings_accent, 1.6);
+            d2d.stroke_arc(ocx, ocy, 4.4, 360.0 - deg * 1.3, 95.0, t.text_bright.with_alpha(0.8), 1.2);
+            d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.8, t.text_bright);
             st.push_tip(
                 bud_r,
-                if playing {
-                    "Thinking + Listening"
-                } else {
-                    "Thinking..."
-                },
+                if playing { "Thinking + Listening" } else { "Thinking..." },
             );
         } else if show_write_mode {
+            // Sleek breathing glow ring + horizontal audio-like writing wave bars.
             let ph = st.write_phase;
-            let dx = 0.4 + (ph * 1.4).sin() * 0.4;
-            let dy = (ph * 2.2).sin().abs() * 0.85;
-            let hcx = bud_r.x + 8.0 + dx * 0.55;
-            let hcy = bud_r.y + 11.4 + dy;
-            let page_y = bud_r.y + 21.8;
-
-            d2d.stroke_circle(hcx, hcy, 4.1, t.text_bright, 1.3);
-            d2d.fill_circle(hcx - 0.8, hcy + 0.1, 0.8, t.text_bright);
-            d2d.fill_circle(hcx + 1.8, hcy + 0.1, 0.8, t.text_bright);
-            // Add tiny headphones on the writer when music is also playing.
-            if playing && st.cfg.buddy_enabled {
-                d2d.stroke_arc(hcx, hcy - 0.4, 5.2, 195.0, 150.0, t.title_text, 1.2);
-                d2d.fill_rounded(hcx - 6.0, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
-                d2d.fill_rounded(hcx + 4.0, hcy - 1.6, 2.0, 3.8, 0.8, t.title_text);
+            let ocx = bud_r.x + bud_r.w * 0.5;
+            let ocy = bud_r.y + 13.0;
+            let pulse = (ph * 2.2).sin() * 0.5 + 0.5;
+            d2d.stroke_circle(ocx, ocy, 8.0 + pulse * 1.1, t.settings_accent.with_alpha(0.24), 1.0);
+            for i in 0..4 {
+                let s = ((ph * 3.4 - i as f32 * 0.9).sin() * 0.5 + 0.5).clamp(0.22, 1.0);
+                let bh = 3.0 + s * 7.5;
+                let bx = ocx - 6.0 + i as f32 * 4.0;
+                d2d.fill_rounded(bx - 1.0, ocy - bh * 0.5, 2.0, bh, 1.0, if i == 1 || i == 2 { t.settings_accent } else { t.text_bright });
             }
-            let sweep = (ph * 0.95).sin().abs();
-            let tip_x = bud_r.x + 14.0 + sweep * 5.8;
-            let tip_y = page_y - 0.8 - (ph * 5.2).cos().abs() * 1.3;
-            d2d.draw_line(bud_r.x + 3.0, page_y, bud_r.x + 24.5, page_y, t.text_dim.with_alpha(0.38), 1.0);
-            d2d.draw_line(bud_r.x + 3.0, page_y, tip_x, page_y, t.title_text, 1.35);
-            d2d.draw_line(tip_x, tip_y, tip_x + 4.2, tip_y - 6.6, t.title_text, 1.5);
-            d2d.fill_circle(tip_x, tip_y, 0.95, t.text_bright);
             st.push_tip(
                 bud_r,
-                if playing {
-                    "Writing + Listening"
-                } else {
-                    "Writing..."
-                },
+                if playing { "Writing + Listening" } else { "Writing..." },
             );
         } else {
             let ph = st.spec_phase;

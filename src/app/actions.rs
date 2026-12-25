@@ -6,6 +6,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
     match act {
         HitAction::NavHome => {
             ctx.st.home_anim_start = Some(Instant::now());
+            ctx.st.home_folder_menu_open = false;
             ctx.st.focus_mode = false;
             ctx.st.view = View::Home;
             ctx.st.input_focus = InputFocus::None;
@@ -559,6 +560,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.caret_blink_at = Instant::now();
         }
         HitAction::ChangeVaultDir => {
+            ctx.st.home_folder_menu_open = false;
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 if ctx.st.editor_dirty {
                     save_active(ctx, false);
@@ -566,7 +568,9 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 lock_all_and_zeroize(&mut ctx.st);
                 ctx.st.cfg.vault_dir = dir.clone();
                 ctx.st.cfg.save();
+                ctx.st.home_folder_filter = None;
                 ctx.st.vault = Vault::open(dir);
+                ctx.st.vault.auto_detect_external = ctx.st.cfg.auto_detect_external_md;
                 ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
                 preload_covers(&ctx.d2d, &mut ctx.st);
                 if let Some(first) = ctx.st.vault.notes.first().cloned() {
@@ -576,12 +580,14 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             }
         }
         HitAction::AddExternalFolder => {
+            ctx.st.home_folder_menu_open = false;
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 if dir == ctx.st.vault.root {
                     ctx.st.show_toast("That folder is already your active vault");
                 } else if !ctx.st.cfg.external_folders.iter().any(|p| p == &dir) {
-                    ctx.st.cfg.external_folders.push(dir);
+                    ctx.st.cfg.external_folders.push(dir.clone());
                     ctx.st.cfg.save();
+                    ctx.st.vault.auto_detect_external = ctx.st.cfg.auto_detect_external_md;
                     ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
                     ctx.st.show_toast("External Markdown folder linked");
                 } else {
@@ -591,11 +597,33 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         }
         HitAction::RemoveExternalFolder(idx) => {
             if idx < ctx.st.cfg.external_folders.len() {
-                ctx.st.cfg.external_folders.remove(idx);
+                let removed = ctx.st.cfg.external_folders.remove(idx);
+                if ctx.st.home_folder_filter.as_ref() == Some(&removed) {
+                    ctx.st.home_folder_filter = None;
+                }
                 ctx.st.cfg.save();
                 ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
                 ctx.st.show_toast("Folder unlinked (files kept)");
             }
+        }
+        HitAction::ToggleAutoDetectExternal => {
+            ctx.st.cfg.auto_detect_external_md = !ctx.st.cfg.auto_detect_external_md;
+            ctx.st.cfg.save();
+            ctx.st.vault.set_auto_detect_external(ctx.st.cfg.auto_detect_external_md, &ctx.st.book_keys);
+            if !ctx.st.cfg.auto_detect_external_md {
+                if let Some(ref f) = ctx.st.home_folder_filter {
+                    if f != &ctx.st.vault.root {
+                        ctx.st.home_folder_filter = None;
+                    }
+                }
+            }
+        }
+        HitAction::ToggleHomeFolderMenu => {
+            ctx.st.home_folder_menu_open = !ctx.st.home_folder_menu_open;
+        }
+        HitAction::SetHomeFolderFilter(filter) => {
+            ctx.st.home_folder_filter = filter;
+            ctx.st.home_folder_menu_open = false;
         }
         HitAction::OpenVaultFolder => open_folder_in_explorer(&ctx.st.vault.root),
         HitAction::OpenTemplatesFolder => open_folder_in_explorer(&ctx.st.vault.root.join("templates")),

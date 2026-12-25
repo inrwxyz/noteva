@@ -288,6 +288,9 @@ pub enum HitAction {
     ChangeVaultDir,
     AddExternalFolder,
     RemoveExternalFolder(usize),
+    ToggleAutoDetectExternal,
+    ToggleHomeFolderMenu,
+    SetHomeFolderFilter(Option<PathBuf>),
     OpenVaultFolder,
     OpenTemplatesFolder,
     ReloadVault,
@@ -366,6 +369,12 @@ pub struct AppState {
     // Multi-select bundling mode in Library view
     pub select_mode: bool,
     pub selected_docs: Vec<PathBuf>,
+
+    // Home folder selector dropdown state
+    pub home_folder_menu_open: bool,
+    pub home_folder_btn_rect: Rect,
+    pub home_folder_menu_rect: Rect,
+    pub home_folder_filter: Option<PathBuf>,
 
     // Scrolls
     pub scroll_list: f32,

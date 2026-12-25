@@ -120,14 +120,16 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             _ => Vec::new(),
         };
         let list_h = (rows.len().max(1) as f32) * 30.0;
-        let mh = 128.0 + list_h;
+        let err_extra = if !st.modal_error.is_empty() { 18.0 } else { 0.0 };
+        let mh = 132.0 + list_h + err_extra;
         let mx = (w - mw) * 0.5;
         let my = (h - mh) * 0.5;
         d2d.fill_rounded(mx, my, mw, mh, 2.0, t.side_bg);
         d2d.stroke_rounded(mx, my, mw, mh, 2.0, t.border_focus, 1.0);
 
+        let is_add_book = matches!(kind, ModalKind::AddDocToBook(_));
         let (title, hint) = match &kind {
-            ModalKind::AddDocToBook(_) => ("Add Document to Book", "Click a book below, or type a new book title and press Enter."),
+            ModalKind::AddDocToBook(_) => ("Add Document to Book", "Click a book below, or type a new book title and click + Create Book."),
             ModalKind::PickDocsForBook(_) => ("Add Existing Documents", "Click a document to bundle it sequentially (original stays intact)."),
             ModalKind::QuickOpen => ("Quick Open", "Search any note, book chapter, script, or document."),
             _ => ("", ""),
@@ -139,12 +141,24 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
         d2d.fill_rect(ir.x, ir.y, ir.w, ir.h, t.control_bg);
         d2d.stroke_rect(ir.x, ir.y, ir.w, ir.h, t.border_focus, 1.0);
         let caret = if (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
-        let disp = if st.modal_text.is_empty() { format!("Filter...{caret}") } else { format!("{}{caret}", st.modal_text) };
+        let ph = if is_add_book && st.vault.books.is_empty() {
+            "Enter new book title..."
+        } else if is_add_book {
+            "Filter books or enter new title..."
+        } else {
+            "Filter..."
+        };
+        let disp = if st.modal_text.is_empty() { format!("{ph}{caret}") } else { format!("{}{caret}", st.modal_text) };
         d2d.draw_ui_text(&disp, ir.x + 10.0, ir.y, ir.w - 20.0, ir.h, 11.8, if st.modal_text.is_empty() { t.text_dim } else { t.text_bright }, false, TextAlign::Left, true);
 
         let mut ry = my + 96.0;
         if rows.is_empty() {
-            d2d.draw_ui_text("No matching items — press Enter to create or cancel.", mx + 20.0, ry, mw - 40.0, 28.0, 10.8, t.text_dim, false, TextAlign::Center, true);
+            let empty_msg = if is_add_book {
+                "No books yet — type a title above and click + Create Book."
+            } else {
+                "No matching items."
+            };
+            d2d.draw_ui_text(empty_msg, mx + 20.0, ry, mw - 40.0, 28.0, 10.8, t.text_dim, false, TextAlign::Center, true);
         } else {
             for (lbl, sub, act) in rows {
                 let rr = Rect::new(mx + 20.0, ry, mw - 40.0, 28.0);
@@ -157,7 +171,31 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             }
         }
 
+        if !st.modal_error.is_empty() {
+            d2d.draw_ui_text(
+                &st.modal_error,
+                mx + 20.0,
+                my + mh - 56.0,
+                mw - 40.0,
+                16.0,
+                10.4,
+                crate::ui::theme::Rgba::rgb(232, 108, 108),
+                false,
+                TextAlign::Left,
+                true,
+            );
+        }
+
         let c_r = Rect::new(mx + mw - 102.0, my + mh - 34.0, 82.0, 24.0);
+        if is_add_book {
+            let create_r = Rect::new(mx + 20.0, my + mh - 34.0, 126.0, 24.0);
+            let highlight = st.vault.books.is_empty() || !st.modal_text.trim().is_empty();
+            let chov = st.is_hovered(create_r);
+            d2d.fill_rounded(create_r.x, create_r.y, create_r.w, create_r.h, 2.0, if highlight || chov { t.control_active } else { t.control_bg });
+            d2d.stroke_rounded(create_r.x, create_r.y, create_r.w, create_r.h, 2.0, if highlight || chov { t.settings_accent } else { t.divider }, 1.0);
+            d2d.draw_ui_text("+ Create Book", create_r.x, create_r.y, create_r.w, create_r.h, 10.8, if highlight || chov { t.text_bright } else { t.text_muted }, highlight, TextAlign::Center, true);
+            st.push_hit(create_r, HitAction::ModalSubmit);
+        }
         d2d.fill_rounded(c_r.x, c_r.y, c_r.w, c_r.h, 2.0, t.control_bg);
         d2d.draw_ui_text("Close", c_r.x, c_r.y, c_r.w, c_r.h, 10.8, t.text_muted, false, TextAlign::Center, true);
         st.push_hit(c_r, HitAction::ModalCancel);

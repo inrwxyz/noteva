@@ -220,6 +220,29 @@ fn external_folders_auto_detect_markdown_and_skip_hidden_dirs() {
     v.save_note_with_keys(&ext_file, "# Outside Note\nEdited cleanly.", &HashMap::new()).unwrap();
     assert_eq!(fs::read_to_string(&ext_file).unwrap(), "# Outside Note\nEdited cleanly.");
 
+    // Disabling auto-detect hides external notes while keeping the folder configured.
+    v.set_auto_detect_external(false, &HashMap::new());
+    assert!(v.notes.iter().all(|n| !n.external));
+    assert_eq!(v.external_folders.len(), 1);
+
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&ext);
+}
+
+#[test]
+fn toggle_note_done_uses_sidecar_without_polluting_markdown() {
+    let dir = temp_vault("done_sidecar");
+    let mut v = Vault::open(dir.clone());
+    let doc = v.create_typed_note(NoteKind::Document, "Clean Draft", false).unwrap();
+    v.save_note_with_keys(&doc, "# Clean Draft\nJust prose.", &HashMap::new()).unwrap();
+
+    assert!(v.toggle_note_done(&doc, &HashMap::new()).unwrap());
+    let raw_on = fs::read_to_string(&doc).unwrap();
+    assert!(!raw_on.contains("noteva:done"), "done flag must never enter Markdown text");
+    assert!(v.notes.iter().find(|n| n.path == doc).unwrap().done);
+
+    assert!(!v.toggle_note_done(&doc, &HashMap::new()).unwrap());
+    assert!(!v.notes.iter().find(|n| n.path == doc).unwrap().done);
+
+    let _ = fs::remove_dir_all(&dir);
 }

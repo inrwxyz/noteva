@@ -20,56 +20,36 @@ pub fn draw_cover_card(d2d: &mut D2d, st: &AppState, slug: &str, title: &str, su
             false,
         );
     } else {
-        // Minimal hardcover book-themed fallback cover when no custom cover image is set.
-        d2d.fill_rect(r.x, r.y, r.w, r.h, t.rail_bg);
+        // Uniform matte hardcover fallback blending cleanly with the active surface palette.
+        d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, t.control_bg);
         d2d.fill_linear_gradient(
             r.x,
             r.y,
             r.w,
             r.h,
-            t.title_text.with_alpha(if t.is_light { 0.14 } else { 0.15 }),
-            t.artist_text.with_alpha(if t.is_light { 0.08 } else { 0.09 }),
+            t.title_text.with_alpha(if t.is_light { 0.08 } else { 0.07 }),
+            t.control_bg.with_alpha(0.0),
             true,
         );
-        // Subtle left spine band and inner crease.
-        let spine_w = (r.w * 0.075).clamp(8.0, 14.0);
-        d2d.fill_rect(
-            r.x,
-            r.y,
-            spine_w,
-            r.h,
-            if t.is_light {
-                t.divider.with_alpha(0.32)
-            } else {
-                t.top_bg.with_alpha(0.68)
-            },
-        );
-        d2d.draw_line(r.x + spine_w, r.y, r.x + spine_w, r.y + r.h, t.divider, 1.0);
-        // Subtle stacked-page edge cue on the right side.
-        d2d.draw_line(r.x + r.w - 3.0, r.y + 4.0, r.x + r.w - 3.0, r.y + r.h - 4.0, t.divider.with_alpha(0.65), 1.0);
-        // Top bookmark ribbon notch positioned beside the spine.
-        let rib_w = 7.0;
-        let rib_x = r.x + spine_w + 10.0;
-        let rib_h = if r.h >= 120.0 { 20.0 } else { 13.0 };
-        d2d.fill_rect(rib_x, r.y, rib_w, rib_h, t.border_focus.with_alpha(0.55));
-        // Centered minimal open-book emblem when the card is tall enough.
+        // Subtle left spine crease without high-contrast dark blocks.
+        let spine_w = (r.w * 0.06).clamp(6.0, 11.0);
+        d2d.draw_line(r.x + spine_w, r.y + 4.0, r.x + spine_w, r.y + r.h - 4.0, t.divider.with_alpha(0.55), 1.0);
+        // Minimal centered open-book emblem when the card is tall enough.
         if r.h >= 120.0 {
             let ex = r.x + spine_w + (r.w - spine_w) * 0.5;
-            let ey = r.y + r.h * 0.36;
+            let ey = r.y + r.h * 0.37;
             let wing = (r.w * 0.13).clamp(13.0, 22.0);
             let hh = (wing * 0.62).clamp(8.0, 14.0);
-            let ec = t.text_dim.with_alpha(0.75);
-            d2d.draw_line(ex, ey - hh * 0.7, ex - wing, ey - hh, ec, 1.25);
-            d2d.draw_line(ex - wing, ey - hh, ex - wing, ey + hh, ec, 1.15);
-            d2d.draw_line(ex - wing, ey + hh, ex, ey + hh * 0.75, ec, 1.15);
-            d2d.draw_line(ex, ey - hh * 0.7, ex + wing, ey - hh, t.text_dim.with_alpha(0.6), 1.25);
-            d2d.draw_line(ex + wing, ey - hh, ex + wing, ey + hh, t.text_dim.with_alpha(0.6), 1.15);
-            d2d.draw_line(ex + wing, ey + hh, ex, ey + hh * 0.75, t.text_dim.with_alpha(0.6), 1.15);
-            d2d.draw_line(ex, ey - hh * 0.75, ex, ey + hh * 0.78, ec, 1.25);
-            // Subtle cover rule below the emblem.
-            d2d.draw_line(ex - wing * 0.8, ey + hh + 10.0, ex + wing * 0.8, ey + hh + 10.0, t.divider.with_alpha(0.85), 1.0);
+            let ec = t.text_dim.with_alpha(0.68);
+            d2d.draw_line(ex, ey - hh * 0.7, ex - wing, ey - hh, ec, 1.2);
+            d2d.draw_line(ex - wing, ey - hh, ex - wing, ey + hh, ec, 1.1);
+            d2d.draw_line(ex - wing, ey + hh, ex, ey + hh * 0.75, ec, 1.1);
+            d2d.draw_line(ex, ey - hh * 0.7, ex + wing, ey - hh, ec.with_alpha(0.52), 1.2);
+            d2d.draw_line(ex + wing, ey - hh, ex + wing, ey + hh, ec.with_alpha(0.52), 1.1);
+            d2d.draw_line(ex + wing, ey + hh, ex, ey + hh * 0.75, ec.with_alpha(0.52), 1.1);
+            d2d.draw_line(ex, ey - hh * 0.75, ex, ey + hh * 0.78, ec, 1.2);
         }
-        d2d.stroke_rect(r.x + 0.5, r.y + 0.5, (r.w - 1.0).max(1.0), (r.h - 1.0).max(1.0), t.divider, 1.0);
+        d2d.stroke_rounded(r.x + 0.5, r.y + 0.5, (r.w - 1.0).max(1.0), (r.h - 1.0).max(1.0), 2.0, t.divider.with_alpha(0.85), 1.0);
     }
     let title_sz = if r.w < 155.0 { 12.2 } else { 13.0 };
     d2d.draw_text(title, r.x + 12.0, r.y + r.h - 44.0, (r.w - 22.0).max(20.0), 21.0, title_sz, t.text_bright, true, TextAlign::Left, true);
@@ -150,19 +130,15 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     if st.cfg.show_chapter_progress && (!entry.encrypted || st.is_book_unlocked(&entry.book_slug)) {
         let goal = st.cfg.book_word_goal.max(50);
         let pct = (words as f32 / goal as f32).clamp(0.0, 1.0);
-        d2d.fill_rect(area.x + pad, y, cw, 4.0, t.control_bg);
+        d2d.fill_rect(area.x + pad, y, cw, 3.5, t.control_bg);
         if pct > 0.0 {
-            d2d.fill_rect(area.x + pad, y, cw * pct, 4.0, t.settings_accent);
+            d2d.fill_rect(area.x + pad, y, cw * pct, 3.5, t.settings_accent);
         }
-        d2d.draw_ui_text(&format!("{words}/{goal} goal"), area.x + pad, y + 6.0, cw - 60.0, 14.0, 9.8, t.text_dim, false, TextAlign::Left, true);
-        let done_r = Rect::new(area.x + area.w - pad - 54.0, y + 5.0, 54.0, 16.0);
-        d2d.fill_rounded(done_r.x, done_r.y, done_r.w, done_r.h, 2.0, if entry.done { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text(if entry.done { "Done" } else { "Draft" }, done_r.x, done_r.y, done_r.w, done_r.h, 9.8, if entry.done { t.title_text } else { t.text_muted }, entry.done, TextAlign::Center, true);
-        st.push_hit(done_r, HitAction::ToggleNoteDone(entry.path.clone()));
-        y += 26.0;
+        d2d.draw_ui_text(&format!("{words} / {goal} words"), area.x + pad, y + 6.0, cw, 14.0, 9.8, t.text_dim, false, TextAlign::Left, true);
+        y += 25.0;
     }
 
-    d2d.draw_line(area.x + pad, y, area.x + area.w - pad, y, t.divider, 1.0);
+    d2d.draw_line(area.x + pad, y, area.x + area.w - pad, y, t.divider.with_alpha(0.7), 1.0);
     y += 8.0;
 
     let read_m = (words / 200).max(1);
@@ -175,6 +151,17 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         d2d.draw_ui_text(k, area.x + pad, y, 56.0, 18.0, 11.0, t.text_dim, false, TextAlign::Left, true);
         d2d.draw_ui_text(&v, area.x + pad + 58.0, y, cw - 58.0, 18.0, 11.0, if k == "Date" { t.playing_time } else { t.text_muted }, false, TextAlign::Right, true);
         y += 19.0;
+    }
+    if !entry.encrypted || st.is_book_unlocked(&entry.book_slug) {
+        d2d.draw_ui_text("Status", area.x + pad, y, 56.0, 20.0, 11.0, t.text_dim, false, TextAlign::Left, true);
+        let done_r = Rect::new(area.x + area.w - pad - 56.0, y + 1.0, 56.0, 18.0);
+        let dhov = st.is_hovered(done_r);
+        d2d.fill_rounded(done_r.x, done_r.y, done_r.w, done_r.h, 2.0, if entry.done || dhov { t.control_active } else { t.control_bg });
+        d2d.stroke_rounded(done_r.x, done_r.y, done_r.w, done_r.h, 2.0, if entry.done { t.settings_accent.with_alpha(0.7) } else { t.divider }, 1.0);
+        d2d.draw_ui_text(if entry.done { "Done" } else { "Draft" }, done_r.x, done_r.y, done_r.w, done_r.h, 9.8, if entry.done { t.settings_accent } else { t.text_muted }, entry.done, TextAlign::Center, true);
+        st.push_hit(done_r, HitAction::ToggleNoteDone(entry.path.clone()));
+        st.push_tip(done_r, "Toggle Draft / Done (stored outside Markdown text)");
+        y += 22.0;
     }
 
     y += 8.0;

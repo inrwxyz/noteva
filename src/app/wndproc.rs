@@ -150,6 +150,14 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
+            if ctx.st.home_folder_menu_open
+                && !ctx.st.home_folder_btn_rect.contains(x, y)
+                && !ctx.st.home_folder_menu_rect.contains(x, y)
+            {
+                ctx.st.home_folder_menu_open = false;
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
             if ctx.st.editor_toolbar_open
                 && !ctx.st.toolbar_toggle_rect.contains(x, y)
                 && !ctx.st.toolbar_popover_rect.contains(x, y)
@@ -438,6 +446,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     ctx.st.ctx_menu = None;
                 } else if ctx.st.mode_menu_open {
                     ctx.st.mode_menu_open = false;
+                } else if ctx.st.home_folder_menu_open {
+                    ctx.st.home_folder_menu_open = false;
                 } else if ctx.st.editor_toolbar_open {
                     ctx.st.editor_toolbar_open = false;
                 } else if ctx.st.modal.is_some() {

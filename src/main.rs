@@ -36,6 +36,7 @@ fn main() {
     }
     let cfg = AppConfig::load();
     let mut vault = Vault::open(cfg.vault_dir.clone());
+    vault.auto_detect_external = cfg.auto_detect_external_md;
     if !cfg.external_folders.is_empty() {
         vault.set_external_folders(&cfg.external_folders, &HashMap::new());
     }
@@ -148,6 +149,10 @@ fn main() {
             scroll_list: 0.0,
             select_mode: false,
             selected_docs: Vec::new(),
+            home_folder_menu_open: false,
+            home_folder_btn_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+            home_folder_menu_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+            home_folder_filter: None,
             scroll_side: 0.0,
             side_max_scroll: 0.0,
             side_panel_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),

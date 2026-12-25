@@ -90,11 +90,13 @@ pub struct TrashItem {
 pub struct Vault {
     pub root: PathBuf,
     pub external_folders: Vec<PathBuf>,
+    pub auto_detect_external: bool,
     pub books: Vec<BookInfo>,
     pub notes: Vec<NoteEntry>,
 }
 
 const DONE_MARKER: &str = "<!-- noteva:done -->";
+const DONE_STATE_FILE: &str = ".noteva-done.json";
 
 pub fn today_iso() -> String {
     let st = unsafe { GetLocalTime() };
@@ -419,6 +421,7 @@ impl Vault {
         let mut vault = Self {
             root,
             external_folders: Vec::new(),
+            auto_detect_external: true,
             books: Vec::new(),
             notes: Vec::new(),
         };
@@ -476,6 +479,25 @@ impl Vault {
     pub fn set_external_folders(&mut self, folders: &[PathBuf], book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) {
         self.external_folders = folders.to_vec();
         self.reload_with_keys(book_keys);
+    }
+
+    pub fn set_auto_detect_external(&mut self, enabled: bool, book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) {
+        self.auto_detect_external = enabled;
+        self.reload_with_keys(book_keys);
+    }
+
+    fn read_done_set(&self) -> Vec<String> {
+        let p = self.root.join(DONE_STATE_FILE);
+        fs::read_to_string(&p)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(s.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
+    }
+
+    fn write_done_set(&self, items: &[String]) -> Result<(), String> {
+        let p = self.root.join(DONE_STATE_FILE);
+        let json = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
+        crate::core::atomic::write_atomic(&p, json.as_bytes())
     }
 
     pub fn reload_with_keys(&mut self, book_keys: &HashMap<String, Zeroizing<[u8; 32]>>) {
@@ -576,18 +598,43 @@ impl Vault {
         }
 
         // Scan user-linked external Markdown folders (read/write only; never encrypted or locked).
-        let ext_list = self.external_folders.clone();
-        for folder in ext_list {
-            if !folder.is_dir() || folder == self.root {
-                continue;
+        if self.auto_detect_external {
+            let ext_list = self.external_folders.clone();
+            for folder in ext_list {
+                if !folder.is_dir() || folder == self.root {
+                    continue;
+                }
+                let label = folder
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("External")
+                    .to_string();
+                let slug = format!("ext:{}", slugify(&label));
+                self.scan_md_dir_ext(&folder, NoteKind::Document, &slug, &label, book_keys, true);
             }
-            let label = folder
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("External")
-                .to_string();
-            let slug = format!("ext:{}", slugify(&label));
-            self.scan_md_dir_ext(&folder, NoteKind::Document, &slug, &label, book_keys, true);
+        }
+
+        // Apply clean sidecar done flags (keeps Markdown files free of marker comments).
+        let done_set = self.read_done_set();
+        if !done_set.is_empty() {
+            let root = self.root.clone();
+            for n in &mut self.notes {
+                let key = n
+                    .path
+                    .strip_prefix(&root)
+                    .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| n.path.to_string_lossy().replace('\\', "/"));
+                if done_set.iter().any(|x| x == &key) {
+                    n.done = true;
+                }
+            }
+            for b in &mut self.books {
+                b.done_count = self
+                    .notes
+                    .iter()
+                    .filter(|n| n.book_slug == b.slug && n.done)
+                    .count();
+            }
         }
 
         // Resolve bundled document reference counts and include their words/done status on books.
@@ -1247,6 +1294,18 @@ impl Vault {
                     let _ = self.write_book_meta(&slug, &meta);
                 }
             }
+            let mut done_set = self.read_done_set();
+            let mut done_changed = false;
+            for r in &mut done_set {
+                if *r == old_s {
+                    *r = new_s.clone();
+                    done_changed = true;
+                }
+            }
+            if done_changed {
+                done_set.sort();
+                let _ = self.write_done_set(&done_set);
+            }
         }
         self.reload_with_keys(book_keys);
         Ok(dst)
@@ -1257,10 +1316,27 @@ impl Vault {
         path: &Path,
         book_keys: &HashMap<String, Zeroizing<[u8; 32]>>,
     ) -> Result<bool, String> {
+        let key = self
+            .relative_note_path(path)
+            .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"));
+        let mut done_set = self.read_done_set();
         let text = self.read_note_with_keys(path, book_keys)?;
-        let updated = toggle_done_marker(&text);
-        let done_now = is_note_done(&updated);
-        self.save_note_with_keys(path, &updated, book_keys)?;
+        let legacy_done = is_note_done(&text);
+        let currently_done = legacy_done || done_set.iter().any(|x| x == &key);
+        let done_now = !currently_done;
+        if done_now {
+            if !done_set.iter().any(|x| x == &key) {
+                done_set.push(key);
+                done_set.sort();
+            }
+        } else {
+            done_set.retain(|x| x != &key);
+            if legacy_done {
+                let cleaned = toggle_done_marker(&text);
+                self.save_note_with_keys(path, &cleaned, book_keys)?;
+            }
+        }
+        self.write_done_set(&done_set)?;
         self.reload_with_keys(book_keys);
         Ok(done_now)
     }

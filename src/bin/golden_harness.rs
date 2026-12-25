@@ -103,6 +103,10 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         flow: FlowState::default(),
         select_mode: false,
         selected_docs: Vec::new(),
+        home_folder_menu_open: false,
+        home_folder_btn_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+        home_folder_menu_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
+        home_folder_filter: None,
         scroll_list: 0.0,
         scroll_side: 0.0,
         side_max_scroll: 0.0,
@@ -426,6 +430,18 @@ fn main() {
     st.settings_tab = SettingsTab::Typography;
     snap("10_settings_typography", &mut st, &mut d2d);
 
+    // 11. Add Document to Book modal when vault has no books (must show + Create Book button).
+    st_empty.view = View::Home;
+    let solo = tmp_empty.join("documents").join("solo.md");
+    st_empty.modal = Some(noteva::ui::state::ModalKind::AddDocToBook(solo));
+    st_empty.modal_text.clear();
+    st_empty.modal_error.clear();
+    snap("11_modal_add_to_book", &mut st_empty, &mut d2d);
+    assert!(
+        st_empty.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::ModalSubmit)),
+        "Add Document to Book modal must expose + Create Book button"
+    );
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -481,6 +497,7 @@ fn name_to_static(s: &str) -> &'static str {
         "08_journal_select_mode" => "08_journal_select_mode",
         "09_settings_onyx" => "09_settings_onyx",
         "10_settings_typography" => "10_settings_typography",
+        "11_modal_add_to_book" => "11_modal_add_to_book",
         _ => "scene",
     }
 }

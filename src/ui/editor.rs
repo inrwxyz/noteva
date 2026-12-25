@@ -111,7 +111,6 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
         .as_ref()
         .map(|n| n.title.clone())
         .unwrap_or_else(|| "Untitled".to_string());
-    let entry_date = entry.as_ref().map(|n| n.date.clone()).unwrap_or_default();
 
     // Right side inline controls (right-to-left): Tools | Save icon | Chat pill | Write/Read dropdown
     let mut rx = area.x + area.w - 22.0;
@@ -163,40 +162,106 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     st.push_tip(mode_r, "Switch Write / Read (Ctrl+E)");
 
     let mut right_limit = mode_r.x - 10.0;
-    if !entry_date.is_empty() && right_limit - 86.0 > left_x + 120.0 {
-        d2d.draw_ui_text(&entry_date, right_limit - 86.0, ty, 86.0, bh, 10.4, t.text_dim, false, TextAlign::Right, true);
-        right_limit -= 96.0;
+    if st.editor_toolbar_open {
+        // Reserve inline space on the same toolbar row for the expanded formatting strip.
+        let strip_w = draw_inline_tools_strip(d2d, st, left_x, ty, bh, mode_r.x - 6.0);
+        right_limit = mode_r.x - 6.0 - strip_w - 10.0;
     }
 
-    let title_w = (right_limit - left_x).max(90.0);
-    let title_r = Rect::new(left_x - 4.0, ty - 1.0, title_w.min(340.0).max(90.0), bh + 2.0);
-    st.title_edit_rect = title_r;
-    if st.input_focus == InputFocus::TitleEdit {
-        d2d.fill_rounded(title_r.x, title_r.y, title_r.w, title_r.h, 2.0, t.control_bg);
-        d2d.stroke_rounded(title_r.x, title_r.y, title_r.w, title_r.h, 2.0, t.border_focus, 1.0);
-        let caret = if (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
-        d2d.draw_text(
-            &format!("{}{caret}", st.title_edit_text),
-            title_r.x + 6.0,
-            title_r.y,
-            title_r.w - 12.0,
-            title_r.h,
-            12.4,
-            t.text_bright,
-            true,
-            TextAlign::Left,
-            true,
-        );
-    } else {
-        if st.is_hovered(title_r) {
-            d2d.fill_rounded(title_r.x, title_r.y, title_r.w, title_r.h, 2.0, t.control_hover);
+    let title_w = (right_limit - left_x).max(0.0);
+    if title_w >= 48.0 {
+        let title_r = Rect::new(left_x - 4.0, ty - 1.0, title_w.min(340.0).max(48.0), bh + 2.0);
+        st.title_edit_rect = title_r;
+        if st.input_focus == InputFocus::TitleEdit {
+            d2d.fill_rounded(title_r.x, title_r.y, title_r.w, title_r.h, 2.0, t.control_bg);
+            d2d.stroke_rounded(title_r.x, title_r.y, title_r.w, title_r.h, 2.0, t.border_focus, 1.0);
+            let caret = if (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
+            d2d.draw_text(
+                &format!("{}{caret}", st.title_edit_text),
+                title_r.x + 6.0,
+                title_r.y,
+                title_r.w - 12.0,
+                title_r.h,
+                12.4,
+                t.text_bright,
+                true,
+                TextAlign::Left,
+                true,
+            );
+        } else {
+            if st.is_hovered(title_r) {
+                d2d.fill_rounded(title_r.x, title_r.y, title_r.w, title_r.h, 2.0, t.control_hover);
+            }
+            d2d.draw_text(&entry_title, left_x, ty, title_w, bh, 12.8, t.title_text, true, TextAlign::Left, true);
+            st.push_hit(title_r, HitAction::StartTitleEdit);
+            st.push_tip(title_r, "Click to rename");
         }
-        d2d.draw_text(&entry_title, left_x, ty, title_w, bh, 12.8, t.title_text, true, TextAlign::Left, true);
-        st.push_hit(title_r, HitAction::StartTitleEdit);
-        st.push_tip(title_r, "Click to rename");
+    } else {
+        st.title_edit_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     }
 
     d2d.draw_line(area.x + 22.0, area.y + 40.0, area.x + area.w - 22.0, area.y + 40.0, t.divider, 1.0);
+}
+
+fn draw_inline_tools_strip(d2d: &mut D2d, st: &mut AppState, left_x: f32, ty: f32, bh: f32, right_x: f32) -> f32 {
+    let t = st.theme.clone();
+    // Compact single-row inline strip sitting right beside Write/Read on the top toolbar line.
+    let strip_btns: &[(&str, f32, HitAction, &str)] = &[
+        ("H1", 23.0, HitAction::FormatH1, "Heading 1"),
+        ("H2", 23.0, HitAction::FormatH2, "Heading 2"),
+        ("B", 20.0, HitAction::FormatBold, "Bold (Ctrl+B)"),
+        ("I", 19.0, HitAction::FormatItalic, "Italic (Ctrl+I)"),
+        ("==", 23.0, HitAction::FormatHighlight, "Highlight (Ctrl+H)"),
+        ("`", 19.0, HitAction::FormatCode, "Inline Code"),
+        (">", 19.0, HitAction::FormatQuote, "Quote"),
+        ("•", 19.0, HitAction::FormatBullet, "Bullet List"),
+        ("1.", 20.0, HitAction::FormatNumbered, "Numbered List"),
+        ("☐", 20.0, HitAction::FormatCheck, "Task Item"),
+        ("---", 23.0, HitAction::InsertDivider, "Divider"),
+        ("Tbl", 25.0, HitAction::InsertTable, "Table"),
+        ("Note", 31.0, HitAction::InsertCallout, "Callout"),
+        ("Code", 31.0, HitAction::InsertCodeBlock, "Code Block"),
+        ("Date", 29.0, HitAction::InsertDate, "Timestamp"),
+        ("Img", 25.0, HitAction::AttachImage, "Attach Image"),
+        ("[[]]", 23.0, HitAction::InsertLink, "Link Note"),
+        ("★", 20.0, HitAction::InsertSymbol("★ "), "Insert Star Icon"),
+        ("Clr", 23.0, HitAction::InsertColorSpan("teal"), "Teal Text Color"),
+    ];
+    let gap = 2.0_f32;
+    let total_btn_w: f32 = strip_btns.iter().map(|(_, w, _, _)| *w).sum::<f32>()
+        + (strip_btns.len().saturating_sub(1) as f32) * gap;
+    let max_avail = (right_x - left_x - 84.0).max(160.0);
+    let pw = (total_btn_w + 8.0).min(max_avail);
+    let px = (right_x - pw).max(left_x + 4.0);
+    let pr = Rect::new(px, ty, pw, bh);
+    st.toolbar_popover_rect = pr;
+
+    d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.control_bg.with_alpha(0.95));
+    d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.divider, 1.0);
+
+    let mut bx = pr.x + 4.0;
+    for (lbl, bw, act, tip) in strip_btns {
+        if bx + *bw > pr.x + pr.w - 3.0 {
+            break;
+        }
+        let br = Rect::new(bx, pr.y + 2.0, *bw, bh - 4.0);
+        let hov = st.is_hovered(br);
+        if hov {
+            d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, t.control_active);
+        }
+        let col = if *lbl == "Clr" {
+            t.inline_color("teal")
+        } else if hov {
+            t.text_bright
+        } else {
+            t.text_muted
+        };
+        d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 9.4, col, *lbl == "B", TextAlign::Center, true);
+        st.push_hit(br, act.clone());
+        st.push_tip(br, tip);
+        bx += *bw + gap;
+    }
+    pw
 }
 
 fn draw_toolbar_popover(d2d: &mut D2d, st: &mut AppState, area: Rect) {
@@ -227,63 +292,6 @@ fn draw_toolbar_popover(d2d: &mut D2d, st: &mut AppState, area: Rect) {
 
     if !st.editor_toolbar_open {
         st.toolbar_popover_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
-        return;
-    }
-
-    // Sleek single horizontal strip expanding leftward beneath the toolbar line.
-    let strip_btns: &[(&str, f32, HitAction, &str)] = &[
-        ("H1", 26.0, HitAction::FormatH1, "Heading 1"),
-        ("H2", 26.0, HitAction::FormatH2, "Heading 2"),
-        ("B", 22.0, HitAction::FormatBold, "Bold (Ctrl+B)"),
-        ("I", 22.0, HitAction::FormatItalic, "Italic (Ctrl+I)"),
-        ("==", 26.0, HitAction::FormatHighlight, "Highlight (Ctrl+H)"),
-        ("`", 22.0, HitAction::FormatCode, "Inline Code"),
-        (">", 22.0, HitAction::FormatQuote, "Quote"),
-        ("•", 22.0, HitAction::FormatBullet, "Bullet List"),
-        ("1.", 22.0, HitAction::FormatNumbered, "Numbered List"),
-        ("☐", 22.0, HitAction::FormatCheck, "Task Item"),
-        ("---", 26.0, HitAction::InsertDivider, "Divider"),
-        ("Tbl", 28.0, HitAction::InsertTable, "Table"),
-        ("Note", 34.0, HitAction::InsertCallout, "Callout"),
-        ("Code", 34.0, HitAction::InsertCodeBlock, "Code Block"),
-        ("Date", 32.0, HitAction::InsertDate, "Timestamp"),
-        ("Img", 28.0, HitAction::AttachImage, "Attach Image"),
-        ("[[]]", 26.0, HitAction::InsertLink, "Link Note"),
-        ("★", 22.0, HitAction::InsertSymbol("★ "), "Insert Star Icon"),
-        ("Clr", 26.0, HitAction::InsertColorSpan("teal"), "Teal Text Color"),
-    ];
-    let gap = 2.5_f32;
-    let total_btn_w: f32 = strip_btns.iter().map(|(_, w, _, _)| *w).sum::<f32>()
-        + (strip_btns.len().saturating_sub(1) as f32) * gap;
-    let pw = (total_btn_w + 14.0).min((area.w - 24.0).max(160.0));
-    let ph = 34.0;
-    let px = (st.toolbar_toggle_rect.x + st.toolbar_toggle_rect.w - pw).clamp(area.x + 12.0, (area.x + area.w - pw - 12.0).max(area.x + 12.0));
-    let py = area.y + 45.0;
-    let pr = Rect::new(px, py, pw, ph);
-    st.toolbar_popover_rect = pr;
-
-    d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.top_bg.with_alpha(0.98));
-    d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 2.0, t.border_focus, 1.0);
-
-    let mut bx = pr.x + 7.0;
-    for (lbl, bw, act, tip) in strip_btns {
-        if bx + *bw > pr.x + pr.w - 6.0 {
-            break;
-        }
-        let br = Rect::new(bx, pr.y + 5.0, *bw, 24.0);
-        let hov = st.is_hovered(br);
-        d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if hov { t.control_active } else { t.control_bg });
-        let col = if *lbl == "Clr" {
-            t.inline_color("teal")
-        } else if hov {
-            t.text_bright
-        } else {
-            t.text_muted
-        };
-        d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 9.8, col, *lbl == "B", TextAlign::Center, true);
-        st.push_hit(br, act.clone());
-        st.push_tip(br, tip);
-        bx += *bw + gap;
     }
 }
 
@@ -514,13 +522,12 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         12.0
     };
 
-    let body_top = if st.editor_toolbar_open { 86.0 } else { 52.0 };
     let pad_x = if st.focus_mode { ((area.w - 720.0) * 0.5).max(32.0) } else { 32.0 };
     let body_r = Rect::new(
         area.x + pad_x,
-        area.y + body_top,
+        area.y + 52.0,
         (area.w - pad_x * 2.0).max(160.0),
-        (area.h - body_top - bottom_pad).max(80.0),
+        (area.h - 52.0 - bottom_pad).max(80.0),
     );
     st.editor_rect = body_r;
 

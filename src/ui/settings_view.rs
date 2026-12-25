@@ -188,7 +188,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         SettingsTab::Appearance => 520.0,
         SettingsTab::Typography => 430.0,
         SettingsTab::Writing => 590.0,
-        SettingsTab::Vault => 430.0 + (st.cfg.external_folders.len() + trash_items.len()) as f32 * 34.0,
+        SettingsTab::Vault => 480.0 + (st.cfg.external_folders.len() + trash_items.len()) as f32 * 34.0,
         SettingsTab::MusicSync => 290.0,
         SettingsTab::Discord => 340.0,
         SettingsTab::SyncBackup => 538.0,
@@ -458,6 +458,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             push_clipped(st, clip, b2, HitAction::ReloadVault);
             y += 44.0;
             draw_toggle(d2d, st, clip, cx, y, cw, "Show Board & Connectors icon", "Display the Whiteboard and Graph tab in the top bar", st.cfg.show_board, HitAction::ToggleShowBoard);
+            y += 48.0;
+            draw_toggle(d2d, st, clip, cx, y, cw, "Auto-detect Markdown files", "Automatically scan linked external folders for .md files", st.cfg.auto_detect_external_md, HitAction::ToggleAutoDetectExternal);
             y += 54.0;
 
             d2d.draw_ui_text("External Markdown Folders", cx, y, cw - 110.0, 22.0, 12.0, t.text_bright, true, TextAlign::Left, true);

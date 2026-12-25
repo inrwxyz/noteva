@@ -143,8 +143,11 @@ pub(crate) fn submit_modal(ctx: &mut AppCtx) {
             Err(e) => ctx.st.show_toast(e),
         },
         ModalKind::AddDocToBook(doc_p) => {
-            // Pressing Enter in AddDocToBook creates a new book containing that document when typed.
-            if !val.is_empty() {
+            if val.is_empty() {
+                ctx.st.modal = Some(ModalKind::AddDocToBook(doc_p));
+                ctx.st.modal_error = "Type a book title above first".to_string();
+                ctx.st.input_focus = InputFocus::ModalText;
+            } else {
                 match ctx.st.vault.create_book_from_docs(&val, &[doc_p]) {
                     Ok((slug, first_doc)) => {
                         ctx.st.vault.reload_with_keys(&ctx.st.book_keys);

@@ -240,73 +240,68 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
     let bar_x = area.x + pad_x;
     let bar_y = area.y + area.h - bar_h - 10.0;
 
-    // 1. Optional side quote / micro-nudge cue (non-intrusive right zone above input bar, never saved!)
-    let fade_ms = st.cfg.flow_fade_ms.max(1200) as f32;
-    if let Some(q0) = st.flow.quote_started {
-        let el_ms = q0.elapsed().as_secs_f32() * 1000.0;
-        if el_ms < fade_ms && !st.flow.quote_text.is_empty() {
-            let alpha = if el_ms < 220.0 {
-                el_ms / 220.0
-            } else if el_ms > fade_ms - 650.0 {
-                ((fade_ms - el_ms) / 650.0).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let qt = st.flow.quote_text;
-            let qw = (qt.chars().count() as f32 * 6.4 + 26.0).clamp(110.0, (bar_w * 0.65).max(120.0));
-            let qx = bar_x + bar_w - qw;
-            let qy = bar_y - 30.0;
-            d2d.fill_rounded(qx, qy, qw, 24.0, 2.0, t.side_bg.with_alpha(0.90 * alpha));
-            d2d.stroke_rounded(qx, qy, qw, 24.0, 2.0, t.divider.with_alpha(alpha), 1.0);
-            d2d.draw_ui_text(qt, qx + 10.0, qy, qw - 20.0, 24.0, 10.8, t.text_muted.with_alpha(alpha), false, TextAlign::Center, true);
-        }
-    }
-
-    // 2. Subtle organizing / thinking pulse indicator (3 smooth pulsing dots, left side above input bar)
+    // 1. Sleek animated AI-style thinking indicator (smooth glowing ring + wave dots, zero clutter boxes).
     let speed_ms = st.cfg.flow_speed_ms.max(300) as f32;
     if let Some(t0) = st.flow.thinking_started {
         let el_ms = t0.elapsed().as_secs_f32() * 1000.0;
-        if el_ms < speed_ms + 80.0 {
-            let fade = if el_ms > speed_ms {
-                ((speed_ms + 80.0 - el_ms) / 80.0).clamp(0.0, 1.0)
+        let total_ms = speed_ms + 320.0;
+        if el_ms < total_ms {
+            let fade = if el_ms < 140.0 {
+                (el_ms / 140.0).clamp(0.0, 1.0)
+            } else if el_ms > speed_ms {
+                ((total_ms - el_ms) / 320.0).clamp(0.0, 1.0)
             } else {
                 1.0
             };
-            let py = bar_y - 26.0;
-            let phase = el_ms / 160.0;
-            for i in 0..3 {
-                let s = ((phase - i as f32 * 0.7).sin() * 0.5 + 0.5).clamp(0.25, 1.0);
-                let cx = bar_x + 8.0 + i as f32 * 9.0;
-                d2d.fill_circle(cx, py + 10.0, 2.4, t.title_text.with_alpha(s * fade));
-            }
+            let py = bar_y - 30.0;
+            let pill_w = 112.0;
+            let pill_r = Rect::new(bar_x, py, pill_w, 24.0);
+            let phase = el_ms / 150.0;
+            d2d.fill_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.side_bg.with_alpha(0.92 * fade));
+            d2d.stroke_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
+
+            // Rotating glowing arc + pulsing core orb.
+            let ocx = pill_r.x + 15.0;
+            let ocy = pill_r.y + 12.0;
+            let deg = (el_ms * 0.38) % 360.0;
+            let pulse = 0.55 + 0.45 * (phase * 1.1).sin();
+            d2d.stroke_circle(ocx, ocy, 6.2, t.settings_accent.with_alpha(0.22 * fade), 1.0);
+            d2d.stroke_arc(ocx, ocy, 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
+            d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.9, t.text_bright.with_alpha(0.90 * fade));
+
+            let dots = match ((el_ms / 240.0) as usize) % 4 {
+                0 => "",
+                1 => ".",
+                2 => "..",
+                _ => "...",
+            };
             d2d.draw_ui_text(
-                "Thinking…",
-                bar_x + 34.0,
-                py,
-                110.0,
-                20.0,
-                10.5,
-                t.text_dim.with_alpha(fade),
-                false,
+                &format!("Thinking{dots}"),
+                pill_r.x + 28.0,
+                pill_r.y,
+                pill_w - 36.0,
+                24.0,
+                10.6,
+                t.text_bright.with_alpha(0.92 * fade),
+                true,
                 TextAlign::Left,
                 true,
             );
         }
     }
 
-    // 3. Compact bottom Chat / Flow input container
+    // 2. Compact bottom Chat / Flow input container
     let box_r = Rect::new(bar_x, bar_y, bar_w, bar_h);
     let focused = st.input_focus == InputFocus::FlowChat;
     d2d.fill_rounded(box_r.x, box_r.y, box_r.w, box_r.h, 2.0, t.control_bg);
     d2d.stroke_rounded(box_r.x, box_r.y, box_r.w, box_r.h, 2.0, if focused { t.border_focus } else { t.divider }, 1.0);
     st.flow.input_rect = box_r;
 
-    // Quick template/format chips inside left side of top bar row
+    // Quick format chips inside left side of top bar row (keeps the input minimal).
     let chips: &[(&str, f32, HitAction, &str)] = &[
         ("•", 20.0, HitAction::FlowInsertPrefix("- "), "Bullet"),
         ("☐", 20.0, HitAction::FlowInsertPrefix("- [ ] "), "Task"),
         (">", 20.0, HitAction::FlowInsertPrefix("> "), "Quote"),
-        ("Date", 34.0, HitAction::FlowInsertDate, "Insert timestamp"),
     ];
     let mut chip_x = box_r.x + 8.0;
     let chip_y = box_r.y + 6.0;
