@@ -1,4 +1,5 @@
 use crate::ui::d2d::{D2d, TextAlign};
+use crate::ui::icons::draw_close_x;
 use crate::ui::state::{AppState, BoardItem, BoardMode, BoardTool, GraphScope, HitAction, Rect};
 use crate::ui::theme::{Rgba, Theme};
 
@@ -94,31 +95,37 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let pad = 24.0;
     let ty = area.y + 14.0;
     let wb_act = st.board_mode == BoardMode::Whiteboard;
-    d2d.draw_text(
-        if wb_act { "Whiteboard" } else { "Connectors Graph" },
-        area.x + pad,
-        ty,
-        220.0,
-        26.0,
-        16.0,
-        t.title_text,
-        true,
-        TextAlign::Left,
-        true,
-    );
+    let graph_act = st.board_mode == BoardMode::Graph;
+    let canvas_act = st.board_mode == BoardMode::Canvas;
+    let hdr_title = match st.board_mode {
+        BoardMode::Whiteboard => "Whiteboard",
+        BoardMode::Graph => "Connectors Graph",
+        BoardMode::Canvas => "Canvas",
+    };
+    d2d.draw_text(hdr_title, area.x + pad, ty, 220.0, 26.0, 16.0, t.title_text, true, TextAlign::Left, true);
 
     let mut rx = area.x + area.w - pad;
-    let graph_r = Rect::new(rx - 62.0, ty + 2.0, 62.0, 24.0);
-    rx -= 66.0;
+    let cv_r = Rect::new(rx - 64.0, ty + 2.0, 64.0, 24.0);
+    rx -= 68.0;
+    let graph_r = Rect::new(rx - 60.0, ty + 2.0, 60.0, 24.0);
+    rx -= 64.0;
     let wb_r = Rect::new(rx - 84.0, ty + 2.0, 84.0, 24.0);
     rx -= 92.0;
 
     d2d.fill_rounded(wb_r.x, wb_r.y, wb_r.w, wb_r.h, 2.0, if wb_act { t.control_active } else { t.control_bg });
     d2d.draw_ui_text("Whiteboard", wb_r.x, wb_r.y, wb_r.w, wb_r.h, 11.0, if wb_act { t.text_bright } else { t.text_muted }, wb_act, TextAlign::Center, true);
-    d2d.fill_rounded(graph_r.x, graph_r.y, graph_r.w, graph_r.h, 2.0, if !wb_act { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Graph", graph_r.x, graph_r.y, graph_r.w, graph_r.h, 11.0, if !wb_act { t.text_bright } else { t.text_muted }, !wb_act, TextAlign::Center, true);
+    d2d.fill_rounded(graph_r.x, graph_r.y, graph_r.w, graph_r.h, 2.0, if graph_act { t.control_active } else { t.control_bg });
+    d2d.draw_ui_text("Graph", graph_r.x, graph_r.y, graph_r.w, graph_r.h, 11.0, if graph_act { t.text_bright } else { t.text_muted }, graph_act, TextAlign::Center, true);
+    d2d.fill_rounded(cv_r.x, cv_r.y, cv_r.w, cv_r.h, 2.0, if canvas_act { t.control_active } else { t.control_bg });
+    d2d.draw_ui_text("Canvas", cv_r.x, cv_r.y, cv_r.w, cv_r.h, 11.0, if canvas_act { t.text_bright } else { t.text_muted }, canvas_act, TextAlign::Center, true);
     st.push_hit(wb_r, HitAction::SetBoardMode(BoardMode::Whiteboard));
     st.push_hit(graph_r, HitAction::SetBoardMode(BoardMode::Graph));
+    st.push_hit(cv_r, HitAction::SetBoardMode(BoardMode::Canvas));
+
+    if canvas_act {
+        draw_canvas_mode(d2d, st, area, pad, ambient);
+        return;
+    }
 
     let canvas_top = if wb_act {
         // Dedicated second toolbar row keeps tools, color swatches, and Undo/Redo/Clear clear at all widths.
@@ -348,6 +355,169 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         d2d.draw_ui_text(&n.title, nx - 92.0, ny + 12.0, 184.0, 18.0, 10.5, if active || hov { t.text_bright } else { t.text_muted }, active, TextAlign::Center, true);
         st.push_hit(nr, HitAction::OpenNote(n.path.clone()));
     }
+}
+
+fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambient: bool) {
+    let t = st.theme.clone();
+    let r2y = area.y + 48.0;
+    let add_r = Rect::new(area.x + pad, r2y, 74.0, 24.0);
+    let ahov = st.is_hovered(add_r);
+    d2d.fill_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, if ahov { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, if ahov { t.border_focus } else { t.divider }, 1.0);
+    d2d.draw_ui_text("+ Card", add_r.x, add_r.y, add_r.w, add_r.h, 10.6, t.text_bright, true, TextAlign::Center, true);
+    st.push_hit(add_r, HitAction::CanvasAddCard);
+
+    let hint = if st.canvas_link_from.is_some() {
+        "Click a target card to connect arrow · Esc to cancel"
+    } else {
+        "Drag cards to arrange · click • to link · click title to edit"
+    };
+    d2d.draw_ui_text(
+        hint,
+        add_r.x + add_r.w + 12.0,
+        r2y,
+        (area.w - pad * 2.0 - 150.0).max(120.0),
+        24.0,
+        10.4,
+        if st.canvas_link_from.is_some() { t.settings_accent } else { t.text_dim },
+        false,
+        TextAlign::Left,
+        true,
+    );
+
+    let can_clear = !st.canvas.cards.is_empty();
+    let clr_r = Rect::new(area.x + area.w - pad - 50.0, r2y, 50.0, 24.0);
+    d2d.fill_rounded(clr_r.x, clr_r.y, clr_r.w, clr_r.h, 2.0, if can_clear && st.is_hovered(clr_r) { t.control_active } else { t.control_bg });
+    d2d.draw_ui_text("Clear", clr_r.x, clr_r.y, clr_r.w, clr_r.h, 10.6, if can_clear { t.text_bright } else { t.text_dim.with_alpha(0.5) }, false, TextAlign::Center, true);
+    if can_clear {
+        st.push_hit(clr_r, HitAction::CanvasClear);
+    }
+
+    let canvas_top = area.y + 80.0;
+    let canvas = Rect::new(
+        area.x + pad,
+        canvas_top,
+        area.w - pad * 2.0,
+        (area.y + area.h - canvas_top - 18.0).max(80.0),
+    );
+    st.board_rect = canvas;
+    d2d.fill_rounded(canvas.x, canvas.y, canvas.w, canvas.h, 3.0, t.side_bg.with_alpha(if ambient { 0.72 } else { 1.0 }));
+    d2d.stroke_rounded(canvas.x, canvas.y, canvas.w, canvas.h, 3.0, t.divider, 1.0);
+
+    d2d.push_clip(canvas.x, canvas.y, canvas.w, canvas.h);
+
+    // Subtle spatial dot grid.
+    let step = 28.0_f32;
+    let dot_col = t.text_dim.with_alpha(if t.is_light { 0.25 } else { 0.20 });
+    let mut gy = canvas.y + step * 0.5;
+    while gy < canvas.y + canvas.h - 4.0 {
+        let mut gx = canvas.x + step * 0.5;
+        while gx < canvas.x + canvas.w - 4.0 {
+            d2d.fill_circle(gx, gy, 1.0, dot_col);
+            gx += step;
+        }
+        gy += step;
+    }
+
+    if st.canvas.cards.is_empty() {
+        d2d.draw_ui_text(
+            "Click + Card to build connected spatial diagrams (saved automatically in canvas.json).",
+            canvas.x,
+            canvas.y,
+            canvas.w,
+            canvas.h,
+            11.8,
+            t.text_dim,
+            false,
+            TextAlign::Center,
+            true,
+        );
+    }
+
+    // Draw orthogonal stepped connectors beneath cards.
+    let cards = st.canvas.cards.clone();
+    let edges = st.canvas.edges.clone();
+    for e in &edges {
+        let (Some(a), Some(b)) = (cards.iter().find(|c| c.id == e.from), cards.iter().find(|c| c.id == e.to)) else {
+            continue;
+        };
+        let x0 = canvas.x + a.x + a.w;
+        let y0 = canvas.y + a.y + a.h * 0.5;
+        let x1 = canvas.x + b.x;
+        let y1 = canvas.y + b.y + b.h * 0.5;
+        let col = t.settings_accent.with_alpha(0.75);
+        if x1 >= x0 + 16.0 {
+            let mx = (x0 + x1) * 0.5;
+            d2d.draw_line(x0, y0, mx, y0, col, 1.5);
+            d2d.draw_line(mx, y0, mx, y1, col, 1.5);
+            d2d.draw_line(mx, y1, x1, y1, col, 1.5);
+            d2d.draw_line(x1 - 5.5, y1 - 3.8, x1, y1, col, 1.5);
+            d2d.draw_line(x1 - 5.5, y1 + 3.8, x1, y1, col, 1.5);
+        } else {
+            let sx = canvas.x + a.x + a.w * 0.5;
+            let sy = canvas.y + a.y + a.h;
+            let tx = canvas.x + b.x + b.w * 0.5;
+            let ty = canvas.y + b.y;
+            let my = (sy + ty) * 0.5;
+            d2d.draw_line(sx, sy, sx, my, col, 1.5);
+            d2d.draw_line(sx, my, tx, my, col, 1.5);
+            d2d.draw_line(tx, my, tx, ty, col, 1.5);
+            d2d.draw_line(tx - 3.8, ty - 5.5, tx, ty, col, 1.5);
+            d2d.draw_line(tx + 3.8, ty - 5.5, tx, ty, col, 1.5);
+        }
+        if !e.label.is_empty() {
+            let lx = (x0 + x1) * 0.5 - 24.0;
+            let ly = (y0 + y1) * 0.5 - 8.0;
+            d2d.fill_rounded(lx, ly, 48.0, 15.0, 7.0, t.side_bg);
+            d2d.stroke_rounded(lx, ly, 48.0, 15.0, 7.0, t.divider, 1.0);
+            d2d.draw_ui_text(&e.label, lx + 4.0, ly, 40.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+        }
+    }
+
+    // Draw movable cards with accent bars, edit/color/delete controls, and right-edge link port.
+    for c in &cards {
+        let cr = Rect::new(canvas.x + c.x, canvas.y + c.y, c.w, c.h);
+        let accent = active_color(&t, c.color_idx);
+        let is_src = st.canvas_link_from == Some(c.id);
+        let hov = st.is_hovered(cr);
+        d2d.fill_rounded(cr.x, cr.y, cr.w, cr.h, 4.0, t.card_bg());
+        d2d.fill_rect(cr.x + 1.0, cr.y + 1.0, cr.w - 2.0, 3.0, accent);
+        d2d.stroke_rounded(
+            cr.x,
+            cr.y,
+            cr.w,
+            cr.h,
+            4.0,
+            if is_src { t.settings_accent } else if hov { t.border_focus } else { t.divider },
+            if is_src { 1.5 } else { 1.0 },
+        );
+
+        let title_r = Rect::new(cr.x + 10.0, cr.y + 10.0, cr.w - 58.0, 20.0);
+        d2d.draw_text(&c.title, title_r.x, title_r.y, title_r.w, title_r.h, 12.0, t.title_text, true, TextAlign::Left, true);
+        if !c.body.trim().is_empty() {
+            d2d.draw_ui_text(&c.body, cr.x + 10.0, cr.y + 34.0, cr.w - 26.0, cr.h - 44.0, 10.2, t.text_muted, false, TextAlign::Left, false);
+        }
+
+        // Color dot, Edit icon hit, Delete X
+        let col_r = Rect::new(cr.x + cr.w - 42.0, cr.y + 12.0, 14.0, 14.0);
+        d2d.fill_circle(col_r.x + 7.0, col_r.y + 7.0, 4.2, accent);
+        let del_r = Rect::new(cr.x + cr.w - 22.0, cr.y + 10.0, 16.0, 16.0);
+        draw_close_x(d2d, del_r.x + 8.0, del_r.y + 8.0, 3.2, if st.is_hovered(del_r) { t.text_bright } else { t.text_dim });
+
+        // Right-edge link port dot
+        let port_r = Rect::new(cr.x + cr.w - 7.0, cr.y + cr.h * 0.5 - 7.0, 14.0, 14.0);
+        let phov = st.is_hovered(port_r) || is_src;
+        d2d.fill_circle(port_r.x + 7.0, port_r.y + 7.0, if phov { 5.2 } else { 3.8 }, if phov { t.settings_accent } else { t.border_focus });
+
+        st.push_hit(title_r, HitAction::CanvasEditCard(c.id));
+        st.push_hit(col_r, HitAction::CanvasCycleColor(c.id));
+        st.push_tip(col_r, "Cycle card color");
+        st.push_hit(del_r, HitAction::CanvasDeleteCard(c.id));
+        st.push_tip(del_r, "Delete card");
+        st.push_hit(port_r, HitAction::CanvasStartLink(c.id));
+        st.push_tip(port_r, if is_src { "Cancel link" } else { "Link arrow from this card" });
+    }
+    d2d.pop_clip();
 }
 
 fn subdivide_polyline(pts: &[(f32, f32)], max_len: f32) -> Vec<(f32, f32)> {

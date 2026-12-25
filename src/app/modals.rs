@@ -373,6 +373,20 @@ pub(crate) fn submit_modal(ctx: &mut AppCtx) {
                 }
             }
         }
+        ModalKind::EditCanvasCard(id) => {
+            if let Some(c) = ctx.st.canvas.card_mut(id) {
+                if let Some((t, b)) = val.split_once('|') {
+                    let nt = t.trim();
+                    if !nt.is_empty() {
+                        c.title = nt.to_string();
+                    }
+                    c.body = b.trim().to_string();
+                } else if !val.is_empty() {
+                    c.title = val;
+                }
+                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            }
+        }
     }
 }
 

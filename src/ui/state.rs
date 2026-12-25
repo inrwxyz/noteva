@@ -55,6 +55,7 @@ pub enum SideTab {
 pub enum BoardMode {
     Whiteboard,
     Graph,
+    Canvas,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +151,7 @@ pub enum ModalKind {
     ExportBookBackup(String),
     RestoreBackup(PathBuf),
     LinkNoteFromGraph(PathBuf),
+    EditCanvasCard(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -262,6 +264,12 @@ pub enum HitAction {
     ClearBoard,
     SetGraphScope(GraphScope),
     PromptLinkNote(PathBuf),
+    CanvasAddCard,
+    CanvasStartLink(u64),
+    CanvasEditCard(u64),
+    CanvasCycleColor(u64),
+    CanvasDeleteCard(u64),
+    CanvasClear,
 
     SettingsTab(SettingsTab),
     SetTheme(String),
@@ -394,7 +402,7 @@ pub struct AppState {
     pub attach_preview_rect: Rect,
     pub ctx_menu: Option<(f32, f32, ContextMenuKind)>,
 
-    // Whiteboard shapes & history
+    // Whiteboard & spatial Canvas state
     pub board_items: Vec<BoardItem>,
     pub board_undo: Vec<Vec<BoardItem>>,
     pub board_redo: Vec<Vec<BoardItem>>,
@@ -403,6 +411,9 @@ pub struct AppState {
     pub drawing_board: bool,
     pub board_drag_start: (f32, f32),
     pub board_rect: Rect,
+    pub canvas: crate::core::canvas::CanvasDoc,
+    pub canvas_drag_card: Option<(u64, f32, f32)>,
+    pub canvas_link_from: Option<u64>,
 
     // Modal, App Lock, and Per-Book In-Memory Encryption Keys
     pub input_focus: InputFocus,

@@ -1,5 +1,6 @@
 pub mod autocomplete;
 pub mod atomic;
+pub mod canvas;
 pub mod config;
 pub mod crypto;
 pub mod markdown;

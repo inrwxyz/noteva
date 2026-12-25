@@ -457,7 +457,61 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             save_active(ctx, true);
         }
 
-        HitAction::SetBoardMode(m) => ctx.st.board_mode = m,
+        HitAction::SetBoardMode(m) => {
+            ctx.st.board_mode = m;
+            ctx.st.canvas_link_from = None;
+            ctx.st.canvas_drag_card = None;
+        }
+        HitAction::CanvasAddCard => {
+            let n = ctx.st.canvas.cards.len();
+            let x = 28.0 + ((n % 3) as f32) * 212.0;
+            let y = 28.0 + ((n / 3) as f32) * 124.0;
+            let id = ctx.st.canvas.add_card(x, y, &format!("Card {}", n + 1), "Click title to edit", n % 6);
+            let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            ctx.st.show_toast(format!("Added card #{id}"));
+        }
+        HitAction::CanvasStartLink(id) => {
+            if ctx.st.canvas_link_from == Some(id) {
+                ctx.st.canvas_link_from = None;
+            } else {
+                ctx.st.canvas_link_from = Some(id);
+                ctx.st.show_toast("Click another card to connect");
+            }
+        }
+        HitAction::CanvasEditCard(id) => {
+            if let Some(src) = ctx.st.canvas_link_from.take() {
+                if ctx.st.canvas.connect(src, id, "") {
+                    let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                    ctx.st.show_toast("Arrow connected");
+                }
+            } else if let Some(c) = ctx.st.canvas.cards.iter().find(|c| c.id == id) {
+                let init = if c.body.trim().is_empty() {
+                    c.title.clone()
+                } else {
+                    format!("{} | {}", c.title, c.body)
+                };
+                open_modal(ctx, ModalKind::EditCanvasCard(id), &init);
+            }
+        }
+        HitAction::CanvasCycleColor(id) => {
+            if let Some(c) = ctx.st.canvas.card_mut(id) {
+                c.color_idx = (c.color_idx + 1) % 6;
+                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            }
+        }
+        HitAction::CanvasDeleteCard(id) => {
+            if ctx.st.canvas_link_from == Some(id) {
+                ctx.st.canvas_link_from = None;
+            }
+            ctx.st.canvas.delete_card(id);
+            let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+        }
+        HitAction::CanvasClear => {
+            ctx.st.canvas_link_from = None;
+            ctx.st.canvas.clear();
+            let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+            ctx.st.show_toast("Canvas cleared");
+        }
         HitAction::SetBoardTool(t) => ctx.st.board_tool = t,
         HitAction::SetBoardColor(idx) => ctx.st.board_color_idx = idx % 6,
         HitAction::BoardUndo => {
@@ -604,9 +658,12 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.cfg.vault_dir = dir.clone();
                 ctx.st.cfg.save();
                 ctx.st.home_folder_filter = None;
-                ctx.st.vault = Vault::open(dir);
+                ctx.st.vault = Vault::open(dir.clone());
                 ctx.st.vault.auto_detect_external = ctx.st.cfg.auto_detect_external_md;
                 ctx.st.vault.set_external_folders(&ctx.st.cfg.external_folders, &ctx.st.book_keys);
+                ctx.st.canvas = crate::core::canvas::CanvasDoc::load(&ctx.st.vault.root);
+                ctx.st.canvas_link_from = None;
+                ctx.st.canvas_drag_card = None;
                 preload_covers(&ctx.d2d, &mut ctx.st);
                 if let Some(first) = ctx.st.vault.notes.first().cloned() {
                     open_note(ctx, first.path);

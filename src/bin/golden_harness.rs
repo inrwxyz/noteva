@@ -126,6 +126,9 @@ fn build_state(vault_dir: PathBuf) -> AppState {
         drawing_board: false,
         board_drag_start: (0.0, 0.0),
         board_rect: Rect::new(0.0, 0.0, 400.0, 300.0),
+        canvas: noteva::core::canvas::CanvasDoc::default(),
+        canvas_drag_card: None,
+        canvas_link_from: None,
         input_focus: InputFocus::None,
         modal: None,
         modal_text: String::new(),
@@ -465,6 +468,18 @@ fn main() {
     );
     st.cfg.live_preview_edit = false;
 
+    // 13. Spatial Canvas mode with connected cards on matte dot grid.
+    st.view = View::Board;
+    st.board_mode = BoardMode::Canvas;
+    st.canvas = noteva::core::canvas::CanvasDoc::default();
+    let c1 = st.canvas.add_card(44.0, 64.0, "Research", "Collect core notes & links", 3);
+    let c2 = st.canvas.add_card(304.0, 48.0, "Outline", "Structure chapters & flow", 4);
+    let c3 = st.canvas.add_card(304.0, 198.0, "Draft", "Write cleanly offline", 0);
+    st.canvas.connect(c1, c2, "plan");
+    st.canvas.connect(c1, c3, "write");
+    snap("13_board_canvas", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasAddCard)));
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -522,6 +537,7 @@ fn name_to_static(s: &str) -> &'static str {
         "10_settings_typography" => "10_settings_typography",
         "11_modal_add_to_book" => "11_modal_add_to_book",
         "12_editor_live_preview" => "12_editor_live_preview",
+        "13_board_canvas" => "13_board_canvas",
         _ => "scene",
     }
 }

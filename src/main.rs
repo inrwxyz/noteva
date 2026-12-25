@@ -111,7 +111,8 @@ fn main() {
         let _ = GetClientRect(hwnd, &mut rc);
         let cw = (rc.right - rc.left).max(1) as u32;
         let ch = (rc.bottom - rc.top).max(1) as u32;
-        let mut d2d = D2d::new(hwnd, cw, ch).expect("Failed to initialize Direct2D");
+        let canvas = noteva::core::canvas::CanvasDoc::load(&vault.root);
+    let mut d2d = D2d::new(hwnd, cw, ch).expect("Failed to initialize Direct2D");
         d2d.set_font_family(&cfg.font_family);
 
         let mut st = AppState {
@@ -179,6 +180,9 @@ fn main() {
             drawing_board: false,
             board_drag_start: (0.0, 0.0),
             board_rect: Rect::new(0.0, 0.0, 400.0, 300.0),
+            canvas,
+            canvas_drag_card: None,
+            canvas_link_from: None,
             input_focus: if init_locked { InputFocus::LockPass } else { InputFocus::Editor },
             modal: None,
             modal_text: String::new(),

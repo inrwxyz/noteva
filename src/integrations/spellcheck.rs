@@ -306,11 +306,11 @@ mod tests {
 
     #[test]
     fn skips_frontmatter_code_paths_and_identifiers() {
-        let md = "---\ninitial_native_release: foo\n---\n\nSee `inexclient` and [[my-doc]] and #app/rust.\n\n```rust\nlet foobar = 1;\n```\n\nPlain teh typo.";
+        let md = "---\ninitial_native_release: foo\n---\n\nSee `samplevar` and [[my-doc]] and #app/rust.\n\n```rust\nlet foobar = 1;\n```\n\nPlain teh typo.";
         let fm_pos = md.find("foo").unwrap();
         assert!(is_ignored_span(md, fm_pos, 3));
-        let code_pos = md.find("inexclient").unwrap();
-        assert!(is_ignored_span(md, code_pos, 10));
+        let code_pos = md.find("samplevar").unwrap();
+        assert!(is_ignored_span(md, code_pos, 9));
         let link_pos = md.find("my-doc").unwrap();
         assert!(is_ignored_span(md, link_pos, 6));
         let tag_pos = md.find("app").unwrap();

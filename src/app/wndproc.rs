@@ -94,6 +94,14 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if ctx.st.dragging_editor && ctx.st.editor_mode == EditorMode::Write && ctx.st.view == View::Write {
                 ctx.st.caret = hit_test_editor(&mut ctx.d2d, &ctx.st, x, y);
             }
+            if let Some((cid, gx, gy)) = ctx.st.canvas_drag_card {
+                let lx = (x - ctx.st.board_rect.x - gx).max(8.0);
+                let ly = (y - ctx.st.board_rect.y - gy).max(8.0);
+                if let Some(c) = ctx.st.canvas.card_mut(cid) {
+                    c.x = lx;
+                    c.y = ly;
+                }
+            }
             if ctx.st.drawing_board && ctx.st.board_rect.contains(x, y) {
                 let lx = x - ctx.st.board_rect.x;
                 let ly = y - ctx.st.board_rect.y;
@@ -232,6 +240,26 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     ctx.st.drawing_board = true;
                     SetCapture(hwnd);
                     req_redraw(hwnd);
+                } else if ctx.st.view == View::Board && ctx.st.board_mode == BoardMode::Canvas && ctx.st.board_rect.contains(x, y) {
+                    let lx = x - ctx.st.board_rect.x;
+                    let ly = y - ctx.st.board_rect.y;
+                    let hit_card = ctx.st.canvas.cards.iter().rev().find(|c| {
+                        lx >= c.x && lx <= c.x + c.w && ly >= c.y && ly <= c.y + c.h
+                    }).map(|c| (c.id, lx - c.x, ly - c.y));
+                    if let Some((cid, ox, oy)) = hit_card {
+                        if let Some(src) = ctx.st.canvas_link_from.take() {
+                            if ctx.st.canvas.connect(src, cid, "") {
+                                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                                ctx.st.show_toast("Arrow connected");
+                            }
+                        } else {
+                            ctx.st.canvas_drag_card = Some((cid, ox, oy));
+                            SetCapture(hwnd);
+                        }
+                    } else {
+                        ctx.st.canvas_link_from = None;
+                    }
+                    req_redraw(hwnd);
                 }
             }
             LRESULT(0)
@@ -298,6 +326,11 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            if ctx.st.canvas_drag_card.is_some() {
+                ctx.st.canvas_drag_card = None;
+                let _ = ctx.st.canvas.save(&ctx.st.vault.root);
+                let _ = ReleaseCapture();
+            }
             if ctx.st.dragging_editor || ctx.st.drawing_board {
                 ctx.st.dragging_editor = false;
                 ctx.st.drawing_board = false;
@@ -448,6 +481,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     ctx.st.mode_menu_open = false;
                 } else if ctx.st.home_folder_menu_open {
                     ctx.st.home_folder_menu_open = false;
+                } else if ctx.st.canvas_link_from.is_some() {
+                    ctx.st.canvas_link_from = None;
                 } else if ctx.st.editor_toolbar_open {
                     ctx.st.editor_toolbar_open = false;
                 } else if ctx.st.modal.is_some() {
