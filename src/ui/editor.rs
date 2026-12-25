@@ -274,19 +274,19 @@ fn draw_toolbar_popover(d2d: &mut D2d, st: &mut AppState, area: Rect) {
         fx += *bw + 3.0;
     }
 
-    // Row 3: Quick inserts
+    // Row 3: Quick inserts (sized to flush cleanly with Row 1 and Row 2 right edges)
     let ry3 = ry2 + 30.0;
     let mut ix = pr.x + 8.0;
     let ins_btns: &[(&str, f32, HitAction, &str)] = &[
         ("•", 24.0, HitAction::FormatBullet, "Bullet List"),
         ("1.", 24.0, HitAction::FormatNumbered, "Numbered List"),
         ("☐", 24.0, HitAction::FormatCheck, "Task Item"),
-        ("Tbl", 34.0, HitAction::InsertTable, "Insert Table"),
-        ("Note", 38.0, HitAction::InsertCallout, "Insert Callout"),
-        ("Code", 38.0, HitAction::InsertCodeBlock, "Insert Code Block"),
-        ("Date", 36.0, HitAction::InsertDate, "Insert Timestamp"),
-        ("Img", 30.0, HitAction::AttachImage, "Attach Image"),
-        ("[[]]", 28.0, HitAction::InsertLink, "Link Note"),
+        ("Tbl", 36.0, HitAction::InsertTable, "Insert Table"),
+        ("Note", 42.0, HitAction::InsertCallout, "Insert Callout"),
+        ("Code", 40.0, HitAction::InsertCodeBlock, "Insert Code Block"),
+        ("Date", 38.0, HitAction::InsertDate, "Insert Timestamp"),
+        ("Img", 32.0, HitAction::AttachImage, "Attach Image"),
+        ("[[]]", 30.0, HitAction::InsertLink, "Link Note"),
     ];
     for (lbl, bw, act, tip) in ins_btns {
         let br = Rect::new(ix, ry3, *bw, 24.0);
@@ -519,7 +519,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         0.0
     };
     let bottom_pad = if chat_active {
-        chat_bar_h + 46.0
+        chat_bar_h + 52.0
     } else if has_nav {
         36.0
     } else {

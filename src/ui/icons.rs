@@ -82,11 +82,13 @@ pub fn draw_callout_icon(d2d: &D2d, kind: &CalloutKind, cx: f32, cy: f32, col: R
 
 pub fn draw_prop_icon(d2d: &D2d, is_tags: bool, value: &PropValue, cx: f32, cy: f32, col: Rgba) {
     if is_tags {
-        // Tag hash glyph
-        d2d.draw_line(cx - 2.2, cy - 4.0, cx - 3.0, cy + 4.0, col, 1.1);
-        d2d.draw_line(cx + 2.0, cy - 4.0, cx + 1.2, cy + 4.0, col, 1.1);
-        d2d.draw_line(cx - 4.2, cy - 1.4, cx + 3.8, cy - 1.4, col, 1.1);
-        d2d.draw_line(cx - 4.2, cy + 1.4, cx + 3.8, cy + 1.4, col, 1.1);
+        // Minimal label tag silhouette
+        d2d.draw_line(cx - 4.2, cy - 3.0, cx + 0.5, cy - 3.0, col, 1.15);
+        d2d.draw_line(cx + 0.5, cy - 3.0, cx + 4.4, cy, col, 1.15);
+        d2d.draw_line(cx + 4.4, cy, cx + 0.5, cy + 3.0, col, 1.15);
+        d2d.draw_line(cx + 0.5, cy + 3.0, cx - 4.2, cy + 3.0, col, 1.15);
+        d2d.draw_line(cx - 4.2, cy + 3.0, cx - 4.2, cy - 3.0, col, 1.15);
+        d2d.fill_circle(cx - 1.8, cy, 0.85, col);
         return;
     }
     match value {

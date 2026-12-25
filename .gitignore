@@ -2,10 +2,12 @@
 AGENTS.md
 desktop.ini
 
-# Build outputs
+# Build outputs & transient test captures
 /target/
 /dist/
 /out/
+/test-output/current/
+/test-output/diff/
 *.exe
 *.dll
 *.pdb

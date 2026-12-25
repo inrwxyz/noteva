@@ -20,8 +20,11 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Rust Unit Tests
+      - name: Rust Unit & Harness Tests
         run: cargo test
 
       - name: Rust Clippy
         run: cargo clippy --all-targets
+
+      - name: Golden UI Verification
+        run: cargo run --bin golden_harness -- --verify

@@ -136,20 +136,34 @@ pub fn detect_trigger(text: &str, caret_char: usize) -> Option<ActiveTrigger> {
     None
 }
 
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut hi = haystack.chars();
+    for nc in needle.chars() {
+        if !hi.any(|hc| hc == nc) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn rank_matches(query: &str, items: Vec<Suggestion>, max_items: usize) -> Vec<Suggestion> {
     let q = query.trim().to_ascii_lowercase();
     let mut prefix = Vec::new();
     let mut contains = Vec::new();
+    let mut fuzzy = Vec::new();
     for item in items {
-        let lbl = item.label.to_ascii_lowercase();
+        let lbl = item.label.trim_start_matches('#').to_ascii_lowercase();
         let det = item.detail.to_ascii_lowercase();
         if q.is_empty() || lbl.starts_with(&q) {
             prefix.push(item);
         } else if lbl.contains(&q) || det.contains(&q) {
             contains.push(item);
+        } else if is_subsequence(&q, &lbl) || is_subsequence(&q, &det) {
+            fuzzy.push(item);
         }
     }
     prefix.extend(contains);
+    prefix.extend(fuzzy);
     prefix.truncate(max_items);
     prefix
 }
@@ -174,7 +188,7 @@ pub fn build_suggestions(
             rank_matches(&trigger.query, items, 9)
         }
         TriggerKind::Tag => {
-            let mut items: Vec<Suggestion> = tags
+            let items: Vec<Suggestion> = tags
                 .iter()
                 .map(|tg| Suggestion {
                     label: format!("#{tg}"),
@@ -183,19 +197,17 @@ pub fn build_suggestions(
                     action: SlashAction::InsertText,
                 })
                 .collect();
+            let mut ranked = rank_matches(&trigger.query, items, 8);
             let q = trigger.query.trim();
-            if !q.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(q)) {
-                items.insert(
-                    0,
-                    Suggestion {
-                        label: format!("#{q}"),
-                        detail: "new tag".to_string(),
-                        replacement: format!("#{q} "),
-                        action: SlashAction::InsertText,
-                    },
-                );
+            if !q.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(q)) && ranked.len() < 8 {
+                ranked.push(Suggestion {
+                    label: format!("#{q}"),
+                    detail: "new tag".to_string(),
+                    replacement: format!("#{q} "),
+                    action: SlashAction::InsertText,
+                });
             }
-            rank_matches(&trigger.query, items, 8)
+            ranked
         }
         TriggerKind::WikiLink => {
             let items = notes

@@ -70,7 +70,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     y += 22.0;
     let books = st.vault.books.clone();
     let card_w = 138.0;
-    let card_h = 138.0;
+    let card_h = 122.0;
     let mut bx = area.x + pad;
     for bk in books.iter().take(5) {
         if bx + card_w > area.x + area.w - pad + 4.0 {
@@ -80,6 +80,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         let unlocked = st.is_book_unlocked(&bk.slug);
         let sub_lbl = if bk.meta.encrypted && !unlocked {
             format!("{} ch · Locked", bk.chapter_count)
+        } else if bk.chapter_count == 0 && bk.doc_ref_count > 0 {
+            format!("{} docs", bk.doc_ref_count)
         } else if bk.doc_ref_count > 0 {
             format!("{} ch · +{}", bk.chapter_count, bk.doc_ref_count)
         } else {
@@ -133,7 +135,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         .notes
         .iter()
         .filter(|n| n.kind != NoteKind::BookChapter)
-        .take(5)
+        .take(4)
         .cloned()
         .collect();
     let recent_notes: Vec<_> = st.vault.notes.iter().take(6).cloned().collect();

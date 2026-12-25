@@ -99,6 +99,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             let unlocked = st.is_book_unlocked(&bk.slug);
             let sub = if bk.meta.encrypted && !unlocked {
                 "Encrypted · Locked".to_string()
+            } else if bk.chapter_count == 0 && bk.doc_ref_count > 0 {
+                format!("{} docs", bk.doc_ref_count)
             } else if bk.doc_ref_count > 0 {
                 format!("{} ch · +{} docs", bk.chapter_count, bk.doc_ref_count)
             } else if !bk.meta.subtitle.is_empty() {

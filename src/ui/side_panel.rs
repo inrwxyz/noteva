@@ -71,8 +71,9 @@ pub fn draw_cover_card(d2d: &mut D2d, st: &AppState, slug: &str, title: &str, su
         }
         d2d.stroke_rect(r.x + 0.5, r.y + 0.5, (r.w - 1.0).max(1.0), (r.h - 1.0).max(1.0), t.divider, 1.0);
     }
-    d2d.draw_text(title, r.x + 16.0, r.y + r.h - 46.0, r.w - 30.0, 22.0, 14.5, t.text_bright, true, TextAlign::Left, true);
-    d2d.draw_ui_text(sub, r.x + 16.0, r.y + r.h - 24.0, r.w - 30.0, 16.0, 10.5, t.artist_text, false, TextAlign::Left, true);
+    let title_sz = if r.w < 155.0 { 12.2 } else { 13.0 };
+    d2d.draw_text(title, r.x + 12.0, r.y + r.h - 44.0, (r.w - 22.0).max(20.0), 21.0, title_sz, t.text_bright, true, TextAlign::Left, true);
+    d2d.draw_ui_text(sub, r.x + 12.0, r.y + r.h - 23.0, (r.w - 22.0).max(20.0), 16.0, 10.2, t.artist_text, false, TextAlign::Left, true);
 }
 
 pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
@@ -113,14 +114,29 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let cover_r = Rect::new(area.x + pad, tab_y + 30.0, cw, cover_h);
     st.attach_preview_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
 
-    draw_cover_card(d2d, st, &entry.book_slug, &entry.book_title, &entry.date, cover_r);
-    if !entry.book_slug.is_empty() && st.vault.books.iter().any(|b| b.slug == entry.book_slug) {
-        if st.is_hovered(cover_r) {
-            let cov_btn = Rect::new(cover_r.x + cw - 54.0, cover_r.y + 8.0, 46.0, 20.0);
-            d2d.fill_rounded(cov_btn.x, cov_btn.y, cov_btn.w, cov_btn.h, 2.0, t.top_bg.with_alpha(0.86));
-            d2d.draw_ui_text("Cover", cov_btn.x, cov_btn.y, cov_btn.w, cov_btn.h, 10.5, t.text_bright, false, TextAlign::Center, true);
-            st.push_hit(cov_btn, HitAction::SetBookCover(entry.book_slug.clone()));
+    let eff_book_hdr = st.effective_book_slug();
+    let (cov_slug, cov_title, cov_sub) = if let Some(ref bslug) = eff_book_hdr {
+        if let Some(bk) = st.vault.books.iter().find(|b| &b.slug == bslug) {
+            let sub = if bk.chapter_count == 0 && bk.doc_ref_count > 0 {
+                format!("{} docs", bk.doc_ref_count)
+            } else if bk.doc_ref_count > 0 {
+                format!("{} ch · +{} docs", bk.chapter_count, bk.doc_ref_count)
+            } else {
+                entry.date.clone()
+            };
+            (bk.slug.clone(), bk.meta.title.clone(), sub)
+        } else {
+            (entry.book_slug.clone(), entry.book_title.clone(), entry.date.clone())
         }
+    } else {
+        (entry.book_slug.clone(), entry.book_title.clone(), entry.date.clone())
+    };
+    draw_cover_card(d2d, st, &cov_slug, &cov_title, &cov_sub, cover_r);
+    if !cov_slug.is_empty() && st.vault.books.iter().any(|b| b.slug == cov_slug) && st.is_hovered(cover_r) {
+        let cov_btn = Rect::new(cover_r.x + cw - 54.0, cover_r.y + 8.0, 46.0, 20.0);
+        d2d.fill_rounded(cov_btn.x, cov_btn.y, cov_btn.w, cov_btn.h, 2.0, t.top_bg.with_alpha(0.86));
+        d2d.draw_ui_text("Cover", cov_btn.x, cov_btn.y, cov_btn.w, cov_btn.h, 10.5, t.text_bright, false, TextAlign::Center, true);
+        st.push_hit(cov_btn, HitAction::SetBookCover(cov_slug));
     }
 
     let mut y = cover_r.y + cover_h + 12.0;
