@@ -471,7 +471,46 @@ impl D2d {
                     y: y + h,
                 },
             };
-            let bp = D2D1_BRUSH_PROPERTIES { opacity: 1.0, ..Default::default() };
+            let bp = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2 { M11: 1.0, M22: 1.0, ..Default::default() },
+            };
+            let Ok(brush) = self.rt.CreateLinearGradientBrush(&props, Some(&bp), &coll) else {
+                return;
+            };
+            self.rt.FillRectangle(
+                &D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h },
+                &brush,
+            );
+        }
+    }
+
+    pub fn fill_vertical_gradient_stops(&self, x: f32, y: f32, w: f32, h: f32, stops: &[(f32, Rgba)]) {
+        if w <= 0.0 || h <= 0.0 || stops.len() < 2 {
+            return;
+        }
+        unsafe {
+            let d2d_stops: Vec<D2D1_GRADIENT_STOP> = stops
+                .iter()
+                .map(|(pos, col)| D2D1_GRADIENT_STOP {
+                    position: pos.clamp(0.0, 1.0),
+                    color: col.d2d(),
+                })
+                .collect();
+            let Ok(coll) = self
+                .rt
+                .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
+                return;
+            };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x, y },
+                endPoint: D2D_POINT_2F { x, y: y + h },
+            };
+            let bp = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2 { M11: 1.0, M22: 1.0, ..Default::default() },
+            };
             let Ok(brush) = self.rt.CreateLinearGradientBrush(&props, Some(&bp), &coll) else {
                 return;
             };
@@ -500,7 +539,10 @@ impl D2d {
                 radiusX: rx.max(1.0),
                 radiusY: ry.max(1.0),
             };
-            let bp = D2D1_BRUSH_PROPERTIES { opacity: 1.0, ..Default::default() };
+            let bp = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2 { M11: 1.0, M22: 1.0, ..Default::default() },
+            };
             let Ok(brush) = self.rt.CreateRadialGradientBrush(&props, Some(&bp), &coll) else {
                 return;
             };

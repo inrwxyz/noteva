@@ -543,7 +543,74 @@ fn draw_range_underline(
 
 pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let t = st.theme.clone();
-    d2d.fill_rect(area.x, area.y, area.w, area.h, if ambient { t.main_bg.with_alpha(0.76) } else { t.main_bg });
+    if t.name == "Matte Metal" {
+        // Anodized brushed-metal finish strictly on the note-taking editor surface:
+        // crisp light-silver top glow fading rapidly into deep pure matte black.
+        d2d.fill_vertical_gradient_stops(
+            area.x,
+            area.y,
+            area.w,
+            area.h,
+            &[
+                (0.00, Rgba::rgb(46, 46, 52)),
+                (0.05, Rgba::rgb(31, 30, 36)),
+                (0.14, Rgba::rgb(19, 18, 24)),
+                (0.28, Rgba::rgb(11, 10, 15)),
+                (0.50, Rgba::rgb(8, 7, 11)),
+                (1.00, Rgba::rgb(5, 5, 8)),
+            ],
+        );
+        d2d.fill_radial_glow(
+            area.x + area.w * 0.5,
+            area.y - 6.0,
+            (area.w * 0.56).max(200.0),
+            (area.h * 0.19).clamp(72.0, 125.0),
+            Rgba::rgba(235, 238, 246, 20),
+            area.x,
+            area.y,
+            area.w,
+            area.h,
+        );
+        // Subtle frosted white-metal top hairline rim catching light across the editor edge.
+        d2d.draw_line(
+            area.x,
+            area.y + 0.5,
+            area.x + area.w,
+            area.y + 0.5,
+            Rgba::rgba(240, 242, 248, 86),
+            1.0,
+        );
+        d2d.fill_linear_gradient(
+            area.x,
+            area.y + 1.0,
+            area.w,
+            26.0,
+            Rgba::rgba(255, 255, 255, 16),
+            Rgba::rgba(255, 255, 255, 0),
+            false,
+        );
+        // Hairline side sheen tapering smoothly into the black body.
+        d2d.fill_linear_gradient(
+            area.x,
+            area.y + 1.0,
+            1.0,
+            (area.h * 0.45).max(80.0),
+            Rgba::rgba(220, 224, 236, 48),
+            Rgba::rgba(220, 224, 236, 0),
+            false,
+        );
+        d2d.fill_linear_gradient(
+            area.x + area.w - 1.0,
+            area.y + 1.0,
+            1.0,
+            (area.h * 0.45).max(80.0),
+            Rgba::rgba(220, 224, 236, 48),
+            Rgba::rgba(220, 224, 236, 0),
+            false,
+        );
+    } else {
+        d2d.fill_rect(area.x, area.y, area.w, area.h, if ambient { t.main_bg.with_alpha(0.76) } else { t.main_bg });
+    }
 
     let Some(active_entry) = st.active_note_entry().cloned() else {
         st.active_ghost = None;

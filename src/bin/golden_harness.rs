@@ -569,6 +569,18 @@ fn main() {
     snap("19_settings_matte_metal", &mut st, &mut d2d);
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::SetTheme(ref nm) if nm == "Matte Metal")));
 
+    // 20. Matte Metal Write mode showcasing the anodized top-silver-to-black editor gradient.
+    st.view = View::Write;
+    st.editor_mode = EditorMode::Write;
+    st.cfg.show_side_panel = false;
+    st.active_book_slug = None;
+    st.editor_text = "Hi\n\nSo let's start writing cleanly.\n".to_string();
+    st.caret = st.editor_text.chars().count();
+    st.sel_anchor = st.caret;
+    st.input_focus = InputFocus::Editor;
+    snap("20_editor_write_matte_metal", &mut st, &mut d2d);
+    st.cfg.show_side_panel = true;
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -633,6 +645,7 @@ fn name_to_static(s: &str) -> &'static str {
         "17_canvas_note_cards" => "17_canvas_note_cards",
         "18_theme_matte_metal" => "18_theme_matte_metal",
         "19_settings_matte_metal" => "19_settings_matte_metal",
+        "20_editor_write_matte_metal" => "20_editor_write_matte_metal",
         _ => "scene",
     }
 }
