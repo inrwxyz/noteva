@@ -252,6 +252,17 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.view = View::Write;
             }
         }
+        HitAction::OpenSettingsTab(tab) => {
+            ctx.st.settings_tab = tab;
+            ctx.st.scroll_settings = 0.0;
+            ctx.st.view = View::Settings;
+            if tab == SettingsTab::LocalAi && ctx.st.cfg.local_ai_enabled {
+                ctx.st.ai.status = crate::integrations::local_llm::LlmServerStatus::Checking;
+                ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
+                    url: ctx.st.cfg.local_ai_url.clone(),
+                });
+            }
+        }
         HitAction::CopyActiveNotePath => {
             if let Some(p) = ctx.st.active_note.clone() {
                 unsafe {
@@ -354,8 +365,6 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 return;
             }
             ctx.st.editor_toolbar_open = false;
-            ctx.st.ai.active = false;
-            ctx.st.ai.close_popup();
             if ctx.st.flow.active {
                 flush_pending_flow(ctx);
                 ctx.st.flow.active = false;
@@ -372,26 +381,14 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             if !ctx.st.cfg.local_ai_enabled {
                 return;
             }
+            ctx.st.side_tab = SideTab::Ai;
+            ctx.st.cfg.show_side_panel = true;
+            ctx.st.cfg.save();
+            ctx.st.focus_mode = false;
             if !ctx.st.ai.is_online() {
-                ctx.st.show_toast("Local AI server not running on 127.0.0.1");
                 ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
                     url: ctx.st.cfg.local_ai_url.clone(),
                 });
-                return;
-            }
-            ctx.st.editor_toolbar_open = false;
-            if ctx.st.flow.active {
-                flush_pending_flow(ctx);
-                ctx.st.flow.active = false;
-                ctx.st.flow.clear_runtime();
-            }
-            ctx.st.ai.active = !ctx.st.ai.active;
-            ctx.st.ai.close_popup();
-            if ctx.st.ai.active {
-                ctx.st.input_focus = InputFocus::AiPrompt;
-                ctx.st.caret_blink_at = Instant::now();
-            } else {
-                ctx.st.input_focus = InputFocus::Editor;
             }
         }
         HitAction::ToggleLocalAiEnabled => {
@@ -406,10 +403,12 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 if let Some(flag) = ctx.st.ai.cancel_flag.take() {
                     flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                ctx.st.ai.active = false;
                 ctx.st.ai.running = false;
                 ctx.st.ai.clear_result();
                 ctx.st.ai.close_popup();
+                if ctx.st.side_tab == SideTab::Ai {
+                    ctx.st.side_tab = SideTab::Info;
+                }
             }
         }
         HitAction::FocusLocalAiUrl => {
@@ -478,16 +477,19 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             ctx.st.ai.close_popup();
             ctx.st.ai.clear_result();
-            ctx.st.ai.result_open = true;
             ctx.st.ai.running = true;
             ctx.st.ai.started_at = Some(Instant::now());
             ctx.st.ai.stage_phase = 0.0;
             ctx.st.ai.cancel_flag = Some(cancel.clone());
             ctx.st.ai.last_meta = format!(
                 "{} · {} · {}",
+                match ctx.st.ai.action {
+                    crate::integrations::local_llm::AiAction::Organize => "Organized",
+                    crate::integrations::local_llm::AiAction::Summarize => "Summarized",
+                    crate::integrations::local_llm::AiAction::Translate => "Translated",
+                },
+                ctx.st.cfg.local_ai_think.label(),
                 ctx.st.cfg.local_ai_model,
-                ctx.st.ai.action.label(),
-                ctx.st.cfg.local_ai_think.label()
             );
             let note_text = ctx.st.editor_text.clone();
             let instruction = ctx.st.ai.prompt.clone();

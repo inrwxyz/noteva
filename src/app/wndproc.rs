@@ -449,7 +449,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 View::Write | View::Home if ctx.st.side_panel_rect.contains(ctx.st.hover_x, ctx.st.hover_y) => {
                     ctx.st.scroll_side = (ctx.st.scroll_side - step).clamp(0.0, ctx.st.side_max_scroll);
                 }
-                View::Write if ctx.st.ai.active && ctx.st.ai.result_open => {
+                View::Write if ctx.st.cfg.local_ai_enabled && ctx.st.ai.result_open && !ctx.st.ai.running => {
                     ctx.st.ai.result_scroll = (ctx.st.ai.result_scroll - step).clamp(0.0, ctx.st.ai.result_max_scroll);
                 }
                 View::Write => ctx.st.editor_scroll = (ctx.st.editor_scroll - step).clamp(0.0, ctx.st.editor_max_scroll),
@@ -481,7 +481,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.title_edit_text.push_str(&committed.replace(['\r', '\n'], ""));
                     } else if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
                         ctx.st.flow.draft.push_str(&committed);
-                    } else if ctx.st.view == View::Write && ctx.st.ai.active && ctx.st.input_focus == InputFocus::AiPrompt {
+                    } else if ctx.st.view == View::Write && ctx.st.cfg.local_ai_enabled && ctx.st.side_tab == SideTab::Ai && ctx.st.input_focus == InputFocus::AiPrompt {
                         ctx.st.ai.prompt.push_str(&committed.replace(['\r', '\n'], ""));
                     } else if ctx.st.input_focus == InputFocus::LocalAiUrl {
                         ctx.st.cfg.local_ai_url.push_str(&committed.replace(['\r', '\n'], ""));
@@ -543,7 +543,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     }
                 } else if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
                     ctx.st.flow.draft.push(ch);
-                } else if ctx.st.view == View::Write && ctx.st.ai.active && ctx.st.input_focus == InputFocus::AiPrompt {
+                } else if ctx.st.view == View::Write && ctx.st.cfg.local_ai_enabled && ctx.st.side_tab == SideTab::Ai && ctx.st.input_focus == InputFocus::AiPrompt {
                     ctx.st.ai.prompt.push(ch);
                 } else if ctx.st.input_focus == InputFocus::LocalAiUrl {
                     if ctx.st.cfg.local_ai_url.len() < 120 {
@@ -711,7 +711,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
-            if ctx.st.view == View::Write && ctx.st.ai.active && ctx.st.input_focus == InputFocus::AiPrompt {
+            if ctx.st.view == View::Write && ctx.st.cfg.local_ai_enabled && ctx.st.side_tab == SideTab::Ai && ctx.st.input_focus == InputFocus::AiPrompt {
                 if vk == VK_BACK.0 {
                     ctx.st.ai.prompt.pop();
                 } else if vk == VK_RETURN.0 {
@@ -1007,7 +1007,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.ai.result_text.push_str(&ct);
                     }
                     LlmEvent::Done { content, thinking } => {
+                        let elapsed_s = ctx.st.ai.started_at.map(|s| s.elapsed().as_secs_f32()).unwrap_or(0.0);
                         ctx.st.ai.running = false;
+                        ctx.st.ai.result_open = true;
+                        ctx.st.ai.result_scroll = 0.0;
                         ctx.st.ai.cancel_flag = None;
                         if !content.is_empty() {
                             ctx.st.ai.result_text = content;
@@ -1015,13 +1018,25 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         if !thinking.is_empty() {
                             ctx.st.ai.thinking_text = thinking;
                         }
+                        ctx.st.ai.last_meta = format!(
+                            "{} · {elapsed_s:.1}s · {} · {}",
+                            match ctx.st.ai.action {
+                                crate::integrations::local_llm::AiAction::Organize => "Organized",
+                                crate::integrations::local_llm::AiAction::Summarize => "Summarized",
+                                crate::integrations::local_llm::AiAction::Translate => "Translated",
+                            },
+                            ctx.st.cfg.local_ai_think.label(),
+                            ctx.st.cfg.local_ai_model,
+                        );
                     }
                     LlmEvent::Cancelled => {
                         ctx.st.ai.running = false;
+                        ctx.st.ai.result_open = false;
                         ctx.st.ai.cancel_flag = None;
                     }
                     LlmEvent::Error(e) => {
                         ctx.st.ai.running = false;
+                        ctx.st.ai.result_open = true;
                         ctx.st.ai.cancel_flag = None;
                         ctx.st.ai.error_msg = e;
                     }

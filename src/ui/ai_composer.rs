@@ -1,11 +1,12 @@
-//! Unified rounded floating bottom composer (shared by Chat Mode and Local AI Mode),
-//! upward-opening dark Matte Metal popovers, and full-canvas in-place AI result layer.
+//! Pure single-border offline Chat composer, shared Thinking status pill,
+//! right-side `AI` panel tab (one-click Organize / Summarize / Translate),
+//! and clean divider-free result preview layer for Local AI.
 
 use crate::integrations::local_llm::{
     AiAction, AiThinkLevel, LlmServerStatus, LocalLlmWorker, TRANSLATE_TARGET_LANGS,
 };
-use crate::ui::d2d::{D2d, TextAlign};
-use crate::ui::state::{AppState, HitAction, InputFocus, Rect};
+use crate::ui::d2d::{D2d, TextAlign, TextStyle};
+use crate::ui::state::{AppState, HitAction, InputFocus, Rect, SettingsTab};
 use crate::ui::theme::Rgba;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -14,7 +15,6 @@ use std::time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiPopup {
     None,
-    Action,
     TargetLang,
     Model,
 }
@@ -22,13 +22,11 @@ pub enum AiPopup {
 pub struct AiState {
     pub worker: LocalLlmWorker,
     pub status: LlmServerStatus,
-    pub active: bool,
     pub result_open: bool,
     pub running: bool,
     pub action: AiAction,
     pub target_lang: String,
     pub prompt: String,
-    pub prompt_rect: Rect,
     pub popup: AiPopup,
     pub popup_anchor: Rect,
     pub popup_rect: Rect,
@@ -50,13 +48,11 @@ impl AiState {
         Self {
             worker: LocalLlmWorker::start(),
             status: LlmServerStatus::Unknown,
-            active: false,
             result_open: false,
             running: false,
             action: AiAction::Organize,
             target_lang: "Spanish".to_string(),
             prompt: String::new(),
-            prompt_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
             popup: AiPopup::None,
             popup_anchor: Rect::new(-200.0, -200.0, 0.0, 0.0),
             popup_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
@@ -108,16 +104,11 @@ impl Default for AiState {
     }
 }
 
-pub fn composer_height(ai_mode: bool) -> f32 {
-    if ai_mode {
-        92.0
-    } else {
-        54.0
-    }
+pub fn chat_composer_height() -> f32 {
+    44.0
 }
 
 pub fn draw_ai_spark_icon(d2d: &D2d, cx: f32, cy: f32, r: f32, col: Rgba) {
-    // Minimal 4-point geometric sparkle icon drawn directly with Direct2D strokes.
     let inner = r * 0.34;
     d2d.draw_line(cx, cy - r, cx + inner, cy - inner, col, 1.3);
     d2d.draw_line(cx + inner, cy - inner, cx + r, cy, col, 1.3);
@@ -130,65 +121,185 @@ pub fn draw_ai_spark_icon(d2d: &D2d, cx: f32, cy: f32, r: f32, col: Rgba) {
     d2d.fill_circle(cx, cy, (r * 0.19).max(0.9), col);
 }
 
-fn draw_up_chevron(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
-    d2d.draw_line(cx - 3.0, cy + 1.5, cx, cy - 1.5, col, 1.2);
-    d2d.draw_line(cx, cy - 1.5, cx + 3.0, cy + 1.5, col, 1.2);
-}
-
 fn draw_enter_arrow(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
     d2d.draw_line(cx, cy + 5.0, cx, cy - 4.5, col, 1.8);
     d2d.draw_line(cx - 4.0, cy - 0.8, cx, cy - 4.8, col, 1.8);
     d2d.draw_line(cx + 4.0, cy - 0.8, cx, cy - 4.8, col, 1.8);
 }
 
-fn draw_thinking_wave(d2d: &D2d, x: f32, cy: f32, phase: f32, col: Rgba) {
-    for i in 0..4 {
-        let wave = ((phase * 3.0 + i as f32 * 0.95).sin() * 0.5 + 0.5).clamp(0.15, 1.0);
-        let bh = 3.5 + wave * 9.5;
-        d2d.fill_rounded(x + i as f32 * 4.5, cy - bh * 0.5, 2.4, bh, 1.2, col.with_alpha(0.48 + wave * 0.52));
-    }
+fn draw_down_chevron(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
+    d2d.draw_line(cx - 3.0, cy - 1.5, cx, cy + 1.5, col, 1.2);
+    d2d.draw_line(cx, cy + 1.5, cx + 3.0, cy - 1.5, col, 1.2);
 }
 
-/// Full-canvas in-place result layer displayed over the note body while Local AI runs or previews output.
+/// Shared calm Thinking pill anchored right above the Chat composer slot.
+/// Displays for both offline Chat Mode organizing pauses and active Local AI runs.
+pub fn draw_thinking_pill(d2d: &mut D2d, st: &AppState, x: f32, bottom_y: f32) {
+    let t = &st.theme;
+    let speed_ms = st.cfg.flow_speed_ms.max(300) as f32;
+
+    let (show, label, fade, el_ms) = if st.ai.running {
+        let elapsed_s = st.ai.started_at.map(|s| s.elapsed().as_secs_f32()).unwrap_or(0.0);
+        let el_ms = elapsed_s * 1000.0;
+        let dots = match ((el_ms / 280.0) as usize) % 4 {
+            0 => "",
+            1 => ".",
+            2 => "..",
+            _ => "...",
+        };
+        let stage = if !st.ai.thinking_text.is_empty() && st.ai.result_text.is_empty() {
+            format!("Thinking{dots}  {elapsed_s:.1}s")
+        } else {
+            let verb = match st.ai.action {
+                AiAction::Organize => "Organizing",
+                AiAction::Summarize => "Summarizing",
+                AiAction::Translate => "Translating",
+            };
+            format!("{verb}{dots}  {elapsed_s:.1}s")
+        };
+        (true, stage, 1.0_f32, el_ms)
+    } else if st.flow.active {
+        if let Some(t0) = st.flow.thinking_started {
+            let el_ms = t0.elapsed().as_secs_f32() * 1000.0;
+            let total_ms = speed_ms + 320.0;
+            if el_ms < total_ms {
+                let fade = if el_ms < 140.0 {
+                    (el_ms / 140.0).clamp(0.0, 1.0)
+                } else if el_ms > speed_ms {
+                    ((total_ms - el_ms) / 320.0).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let dots = match ((el_ms / 240.0) as usize) % 4 {
+                    0 => "",
+                    1 => ".",
+                    2 => "..",
+                    _ => "...",
+                };
+                (true, format!("Thinking{dots}"), fade, el_ms)
+            } else {
+                (false, String::new(), 0.0, 0.0)
+            }
+        } else {
+            (false, String::new(), 0.0, 0.0)
+        }
+    } else {
+        (false, String::new(), 0.0, 0.0)
+    };
+
+    if !show {
+        return;
+    }
+
+    let pill_w = (label.chars().count() as f32 * 6.4 + 40.0).clamp(112.0, 198.0);
+    let pill_r = Rect::new(x, bottom_y - 24.0, pill_w, 24.0);
+    let phase = el_ms / 150.0;
+    d2d.fill_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.side_bg.with_alpha(0.96 * fade));
+    d2d.stroke_rounded(pill_r, 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
+    let ocx = pill_r.x + 15.0;
+    let ocy = pill_r.y + 12.0;
+    let deg = (el_ms * 0.38) % 360.0;
+    let pulse = 0.55 + 0.45 * (phase * 1.1).sin();
+    d2d.stroke_circle(ocx, ocy, 6.2, t.settings_accent.with_alpha(0.22 * fade), 1.0);
+    d2d.stroke_arc((ocx, ocy), 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
+    d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.9, t.text_bright.with_alpha(0.90 * fade));
+    d2d.draw_ui_text(
+        &label,
+        Rect::new(pill_r.x + 28.0, pill_r.y, pill_w - 36.0, 24.0),
+        10.4,
+        t.text_bright.with_alpha(0.92 * fade),
+        TextStyle::new(true, TextAlign::Left, true),
+    );
+}
+
+/// Renders the pure single-border rounded offline Chat Mode bar (zero double borders, zero AI chrome).
+pub fn draw_chat_composer(d2d: &mut D2d, st: &mut AppState, area: Rect) {
+    let t = st.theme.clone();
+    let pad_x = if st.focus_mode { ((area.w - 740.0) * 0.5).max(24.0) } else { 24.0 };
+    let cw = (area.w - pad_x * 2.0).max(220.0);
+    let ch = chat_composer_height();
+    let cx = area.x + pad_x;
+    let cy = area.y + area.h - ch - 12.0;
+    let bar_r = Rect::new(cx, cy, cw, ch);
+    let focused = st.input_focus == InputFocus::FlowChat;
+
+    // Shared Thinking pill floats cleanly above the single-border Chat bar.
+    draw_thinking_pill(d2d, st, cx + 2.0, cy - 8.0);
+
+    // Exactly ONE rounded border (no nested outer card + inner input box).
+    d2d.fill_rounded(bar_r.x, bar_r.y, bar_r.w, bar_r.h, 12.0, t.code_bg());
+    d2d.stroke_rounded(
+        bar_r,
+        12.0,
+        if focused { t.border_focus.with_alpha(0.92) } else { t.divider },
+        1.0,
+    );
+    st.flow.input_rect = bar_r;
+
+    let btn_sz = 30.0;
+    st.push_hit(Rect::new(bar_r.x, bar_r.y, bar_r.w - btn_sz - 12.0, bar_r.h), HitAction::FocusFlowInput);
+
+    let draft = &st.flow.draft;
+    let placeholder = "Write a thought — Enter appends offline instantly…";
+    let caret = if focused && (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) {
+        "|"
+    } else {
+        ""
+    };
+    let disp = if draft.is_empty() {
+        format!("{caret}{placeholder}")
+    } else {
+        format!("{draft}{caret}")
+    };
+    d2d.draw_ui_text(
+        &disp,
+        Rect::new(bar_r.x + 14.0, bar_r.y, (bar_r.w - btn_sz - 30.0).max(40.0), bar_r.h),
+        11.6,
+        if draft.is_empty() { t.text_dim } else { t.text_bright },
+        TextStyle::new(false, TextAlign::Left, true),
+    );
+
+    let send_r = Rect::new(bar_r.x + bar_r.w - btn_sz - 7.0, bar_r.y + (bar_r.h - btn_sz) * 0.5, btn_sz, btn_sz);
+    d2d.fill_rounded(send_r.x, send_r.y, send_r.w, send_r.h, 8.0, t.settings_accent);
+    draw_enter_arrow(d2d, send_r.x + btn_sz * 0.5, send_r.y + btn_sz * 0.5, t.main_bg);
+    st.push_hit(send_r, HitAction::FlowSubmit);
+    st.push_tip(send_r, "Append offline (Enter)");
+}
+
+/// Clean divider-free in-place AI result layer shown on the editor canvas once a run finishes (or errors).
+/// While running, the original note stays visible and untouched while the shared Thinking pill runs.
 pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
     let t = st.theme.clone();
     let accent = t.settings_accent;
-    let footer_h = 38.0;
-    let hdr_h = 28.0;
+    let hdr_h = 22.0;
 
-    // Header status line (live pulsing thinking cues while running, clean summary when complete).
-    let elapsed_s = st
-        .ai
-        .started_at
-        .map(|s| s.elapsed().as_secs_f32())
-        .unwrap_or(0.0);
-
-    if st.ai.running {
-        draw_thinking_wave(d2d, body_r.x, body_r.y + hdr_h * 0.5, st.ai.stage_phase, accent);
-        let stage = if !st.ai.thinking_text.is_empty() && st.ai.result_text.is_empty() {
-            "Thinking…"
-        } else if st.ai.result_text.is_empty() {
-            match st.ai.action {
-                AiAction::Organize => "Reading & organizing…",
-                AiAction::Summarize => "Summarizing note…",
-                AiAction::Translate => "Translating…",
-            }
-        } else {
-            "Writing output…"
-        };
-        d2d.draw_ui_text(stage, Rect::new(body_r.x + 24.0, body_r.y, 240.0, hdr_h), 11.2, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
-        d2d.draw_ui_text(&format!("{elapsed_s:.1}s · {} · {}", st.cfg.local_ai_model, st.cfg.local_ai_think.label()), Rect::new(body_r.x + 200.0, body_r.y, (body_r.w - 200.0).max(80.0), hdr_h), 10.2, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
-    } else if !st.ai.error_msg.is_empty() {
-        d2d.draw_ui_text(&format!("Local AI error: {}", st.ai.error_msg), Rect::new(body_r.x, body_r.y, body_r.w, hdr_h), 11.2, Rgba::rgb(232, 108, 108), crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
+    if !st.ai.error_msg.is_empty() {
+        d2d.draw_ui_text(
+            &format!("Local AI error: {}", st.ai.error_msg),
+            Rect::new(body_r.x, body_r.y, body_r.w, hdr_h),
+            11.0,
+            Rgba::rgb(232, 108, 108),
+            TextStyle::new(true, TextAlign::Left, true),
+        );
     } else {
-        d2d.draw_ui_text(&st.ai.last_meta, Rect::new(body_r.x, body_r.y, body_r.w * 0.65, hdr_h), 10.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
-        d2d.draw_ui_text("Original hidden & safe", Rect::new(body_r.x + body_r.w * 0.6, body_r.y, body_r.w * 0.4, hdr_h), 10.4, t.inline_color("green"), crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
+        d2d.draw_ui_text(
+            &st.ai.last_meta,
+            Rect::new(body_r.x, body_r.y, body_r.w * 0.68, hdr_h),
+            10.4,
+            t.text_muted,
+            TextStyle::new(false, TextAlign::Left, true),
+        );
+        d2d.draw_ui_text(
+            "Original safe",
+            Rect::new(body_r.x + body_r.w * 0.68, body_r.y, body_r.w * 0.32, hdr_h),
+            10.2,
+            t.inline_color("green"),
+            TextStyle::new(false, TextAlign::Right, true),
+        );
     }
 
-    d2d.draw_line(body_r.x, body_r.y + hdr_h + 2.0, body_r.x + body_r.w, body_r.y + hdr_h + 2.0, t.divider, 1.0);
-
-    // Optional collapsible subtle thinking trace line (kept strictly outside the Markdown note file).
-    let mut content_y = body_r.y + hdr_h + 10.0;
+    // Optional collapsible subtle thinking trace (strictly excluded from saved Markdown).
+    let mut content_y = body_r.y + hdr_h + 8.0;
     if !st.ai.thinking_text.trim().is_empty() {
         let tr_r = Rect::new(body_r.x, content_y, body_r.w, 22.0);
         let arrow = if st.ai.show_trace { "▾" } else { "▸" };
@@ -208,7 +319,13 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
             format!("{arrow} Thinking: {preview_snip}")
         };
         d2d.fill_rounded(tr_r.x, tr_r.y, tr_r.w, tr_r.h, 6.0, t.control_bg.with_alpha(0.62));
-        d2d.draw_ui_text(&lbl, Rect::new(tr_r.x + 10.0, tr_r.y, tr_r.w - 20.0, tr_r.h), 10.0, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
+        d2d.draw_ui_text(
+            &lbl,
+            Rect::new(tr_r.x + 10.0, tr_r.y, tr_r.w - 20.0, tr_r.h),
+            10.0,
+            t.text_dim,
+            TextStyle::new(false, TextAlign::Left, true),
+        );
         st.push_hit(tr_r, HitAction::AiToggleTrace);
         content_y += 28.0;
         if st.ai.show_trace {
@@ -223,19 +340,23 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
                 .unwrap_or(52.0);
             let tr_box = Rect::new(body_r.x, content_y, body_r.w, measured_h);
             d2d.fill_rounded(tr_box.x, tr_box.y, tr_box.w, tr_box.h, 6.0, t.code_bg());
-            d2d.stroke_rounded(Rect::new(tr_box.x, tr_box.y, tr_box.w, tr_box.h), 6.0, t.divider, 1.0);
-            d2d.draw_ui_text(&st.ai.thinking_text, Rect::new(tr_box.x + 10.0, tr_box.y + 7.0, tr_box.w - 20.0, tr_box.h - 14.0), 9.8, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, false));
+            d2d.stroke_rounded(tr_box, 6.0, t.divider, 1.0);
+            d2d.draw_ui_text(
+                &st.ai.thinking_text,
+                Rect::new(tr_box.x + 10.0, tr_box.y + 7.0, tr_box.w - 20.0, tr_box.h - 14.0),
+                9.8,
+                t.text_dim,
+                TextStyle::new(false, TextAlign::Left, false),
+            );
             content_y += measured_h + 8.0;
         }
     }
 
-    let text_h = (body_r.y + body_r.h - content_y - footer_h - 6.0).max(40.0);
-    let shown_text = if st.ai.result_text.is_empty() && st.ai.running {
-        "Preparing response from local model…"
-    } else {
-        st.ai.result_text.as_str()
-    };
-    let wide: Vec<u16> = shown_text.encode_utf16().collect();
+    // Only draw inline footer actions when the right side panel is hidden, avoiding duplicate controls.
+    let show_inline_footer = !st.cfg.show_side_panel;
+    let footer_h = if show_inline_footer { 36.0 } else { 0.0 };
+    let text_h = (body_r.y + body_r.h - content_y - footer_h - 4.0).max(40.0);
+    let wide: Vec<u16> = st.ai.result_text.encode_utf16().collect();
     let font_sz = st.cfg.editor_font_size;
     d2d.push_clip(body_r.x, content_y, body_r.w, text_h);
     if let Some(lo) = d2d.create_layout(&wide, (body_r.w - 6.0).max(80.0), 20_000.0, font_sz, false, false) {
@@ -243,239 +364,337 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
         let _ = unsafe { lo.GetMetrics(&mut lm) };
         st.ai.result_max_scroll = (lm.height + 24.0 - text_h).max(0.0);
         st.ai.result_scroll = st.ai.result_scroll.clamp(0.0, st.ai.result_max_scroll);
-        let txt_col = if st.ai.result_text.is_empty() && st.ai.running {
-            t.text_dim
-        } else {
-            t.text_bright
-        };
-        d2d.draw_layout(&lo, body_r.x, content_y - st.ai.result_scroll, txt_col);
+        d2d.draw_layout(&lo, body_r.x, content_y - st.ai.result_scroll, t.text_bright);
     }
     d2d.pop_clip();
 
-    // Sticky action footer right above the floating bottom composer.
-    let fy = body_r.y + body_r.h - footer_h + 6.0;
-    d2d.draw_line(body_r.x, fy - 6.0, body_r.x + body_r.w, fy - 6.0, t.divider, 1.0);
-    let can_apply = !st.ai.running && !st.ai.result_text.trim().is_empty();
-    let mut bx = body_r.x;
-    if can_apply {
-        let rep_r = Rect::new(bx, fy, 102.0, 26.0);
-        d2d.fill_rounded(rep_r.x, rep_r.y, rep_r.w, rep_r.h, 8.0, accent);
-        d2d.draw_ui_text("Replace Note", Rect::new(rep_r.x, rep_r.y, rep_r.w, rep_r.h), 10.6, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
-        st.push_hit(rep_r, HitAction::AiApplyReplace);
-        st.push_tip(rep_r, "Replace editor text (Ctrl+Z Undo-safe)");
-        bx += rep_r.w + 6.0;
+    if show_inline_footer {
+        let fy = body_r.y + body_r.h - footer_h + 6.0;
+        let can_apply = !st.ai.result_text.trim().is_empty();
+        let mut bx = body_r.x;
+        if can_apply {
+            let rep_r = Rect::new(bx, fy, 98.0, 26.0);
+            d2d.fill_rounded(rep_r.x, rep_r.y, rep_r.w, rep_r.h, 8.0, accent);
+            d2d.draw_ui_text("Replace Note", rep_r, 10.4, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+            st.push_hit(rep_r, HitAction::AiApplyReplace);
+            bx += rep_r.w + 6.0;
 
-        let ins_r = Rect::new(bx, fy, 92.0, 26.0);
-        d2d.fill_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 8.0, t.control_active);
-        d2d.stroke_rounded(Rect::new(ins_r.x, ins_r.y, ins_r.w, ins_r.h), 8.0, t.border_focus, 1.0);
-        d2d.draw_ui_text("Insert Below", Rect::new(ins_r.x, ins_r.y, ins_r.w, ins_r.h), 10.6, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
-        st.push_hit(ins_r, HitAction::AiApplyInsert);
-        bx += ins_r.w + 6.0;
+            let ins_r = Rect::new(bx, fy, 88.0, 26.0);
+            d2d.fill_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 8.0, t.control_active);
+            d2d.stroke_rounded(ins_r, 8.0, t.border_focus, 1.0);
+            d2d.draw_ui_text("Insert Below", ins_r, 10.4, t.text_bright, TextStyle::new(false, TextAlign::Center, true));
+            st.push_hit(ins_r, HitAction::AiApplyInsert);
+            bx += ins_r.w + 6.0;
 
-        let cpy_r = Rect::new(bx, fy, 56.0, 26.0);
-        d2d.fill_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 8.0, t.control_bg);
-        d2d.stroke_rounded(Rect::new(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h), 8.0, t.divider, 1.0);
-        d2d.draw_ui_text("Copy", Rect::new(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h), 10.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
-        st.push_hit(cpy_r, HitAction::AiCopyResult);
+            let cpy_r = Rect::new(bx, fy, 52.0, 26.0);
+            d2d.fill_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 8.0, t.control_bg);
+            d2d.stroke_rounded(cpy_r, 8.0, t.divider, 1.0);
+            d2d.draw_ui_text("Copy", cpy_r, 10.4, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+            st.push_hit(cpy_r, HitAction::AiCopyResult);
+        }
+        let dr = Rect::new(body_r.x + body_r.w - 72.0, fy, 72.0, 26.0);
+        d2d.fill_rounded(dr.x, dr.y, dr.w, dr.h, 8.0, t.control_bg);
+        d2d.stroke_rounded(dr, 8.0, t.divider, 1.0);
+        d2d.draw_ui_text("Discard", dr, 10.4, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(dr, HitAction::AiDiscard);
     }
-
-    let keep_lbl = if st.ai.running { "Cancel" } else { "Keep Original" };
-    let keep_w = if st.ai.running { 68.0 } else { 96.0 };
-    let kr = Rect::new(body_r.x + body_r.w - keep_w, fy, keep_w, 26.0);
-    d2d.fill_rounded(kr.x, kr.y, kr.w, kr.h, 8.0, if st.is_hovered(kr) { t.control_active } else { t.control_bg });
-    d2d.stroke_rounded(Rect::new(kr.x, kr.y, kr.w, kr.h), 8.0, t.divider, 1.0);
-    d2d.draw_ui_text(keep_lbl, Rect::new(kr.x, kr.y, kr.w, kr.h), 10.4, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
-    st.push_hit(kr, if st.ai.running { HitAction::AiStop } else { HitAction::AiDiscard });
 }
 
-/// Renders the single unified floating rounded bottom composer shared by Chat Mode and AI Mode.
-pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool) {
+/// Option A right-side `AI` panel tab: one-click note actions (`Organize | Summary | Translate`),
+/// `Fast` default speed toggle with honest CPU timing hint, optional note hint, and single `Stop`.
+pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, cw: f32, start_y: f32) {
     let t = st.theme.clone();
-    let pad_x = if st.focus_mode { ((area.w - 740.0) * 0.5).max(24.0) } else { 24.0 };
-    let cw = (area.w - pad_x * 2.0).max(220.0);
-    let ch = composer_height(ai_mode);
-    let cx = area.x + pad_x;
-    let cy = area.y + area.h - ch - 12.0;
-    let shell = Rect::new(cx, cy, cw, ch);
+    let accent = t.settings_accent;
+    let mut y = start_y + 2.0;
+    let online = st.ai.is_online();
+    st.ai.popup_anchor = Rect::new(-200.0, -200.0, 0.0, 0.0);
 
-    // Chat Mode calm animated Thinking pill floating neatly above the unified rounded composer.
-    if !ai_mode {
-        let speed_ms = st.cfg.flow_speed_ms.max(300) as f32;
-        if let Some(t0) = st.flow.thinking_started {
-            let el_ms = t0.elapsed().as_secs_f32() * 1000.0;
-            let total_ms = speed_ms + 320.0;
-            if el_ms < total_ms {
-                let fade = if el_ms < 140.0 {
-                    (el_ms / 140.0).clamp(0.0, 1.0)
-                } else if el_ms > speed_ms {
-                    ((total_ms - el_ms) / 320.0).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let pill_w = 112.0;
-                let pill_r = Rect::new(cx + 2.0, cy - 30.0, pill_w, 24.0);
-                let phase = el_ms / 150.0;
-                d2d.fill_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.side_bg.with_alpha(0.96 * fade));
-                d2d.stroke_rounded(Rect::new(pill_r.x, pill_r.y, pill_r.w, pill_r.h), 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
-                let ocx = pill_r.x + 15.0;
-                let ocy = pill_r.y + 12.0;
-                let deg = (el_ms * 0.38) % 360.0;
-                let pulse = 0.55 + 0.45 * (phase * 1.1).sin();
-                d2d.stroke_circle(ocx, ocy, 6.2, t.settings_accent.with_alpha(0.22 * fade), 1.0);
-                d2d.stroke_arc((ocx, ocy), 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
-                d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.9, t.text_bright.with_alpha(0.90 * fade));
-                let dots = match ((el_ms / 240.0) as usize) % 4 {
-                    0 => "",
-                    1 => ".",
-                    2 => "..",
-                    _ => "...",
-                };
-                d2d.draw_ui_text(&format!("Thinking{dots}"), Rect::new(pill_r.x + 28.0, pill_r.y, pill_w - 36.0, 24.0), 10.6, t.text_bright.with_alpha(0.92 * fade), crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
-            }
+    // 1. Compact connection status + refresh trigger
+    let (dot_col, status_lbl) = match &st.ai.status {
+        LlmServerStatus::Online(mods) if !mods.is_empty() => (
+            t.inline_color("green"),
+            format!("Connected · {} model{}", mods.len(), if mods.len() == 1 { "" } else { "s" }),
+        ),
+        LlmServerStatus::Online(_) => (t.inline_color("amber"), "Online · no models".to_string()),
+        LlmServerStatus::Checking => (accent, "Checking 127.0.0.1…".to_string()),
+        _ => (t.text_dim, "Offline · 127.0.0.1".to_string()),
+    };
+    d2d.fill_circle(area.x + pad + 4.0, y + 9.0, 3.2, dot_col);
+    d2d.draw_ui_text(
+        &status_lbl,
+        Rect::new(area.x + pad + 13.0, y, cw - 58.0, 18.0),
+        10.2,
+        t.text_muted,
+        TextStyle::new(false, TextAlign::Left, true),
+    );
+    let ref_r = Rect::new(area.x + area.w - pad - 44.0, y, 44.0, 18.0);
+    d2d.fill_rounded(ref_r.x, ref_r.y, ref_r.w, ref_r.h, 4.0, if st.is_hovered(ref_r) { t.control_active } else { t.control_bg });
+    d2d.draw_ui_text("Check", ref_r, 9.5, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+    st.push_hit(ref_r, HitAction::ProbeLocalAi);
+    y += 28.0;
+
+    // 2. Action selector (Organize | Summary | Translate)
+    d2d.draw_ui_text(
+        "Action on current note",
+        Rect::new(area.x + pad, y, cw, 16.0),
+        10.0,
+        t.text_dim,
+        TextStyle::new(true, TextAlign::Left, true),
+    );
+    y += 20.0;
+    let gap = 4.0;
+    let aw = (cw - gap * 2.0) / 3.0;
+    for (i, (act, lbl)) in [
+        (AiAction::Organize, "Organize"),
+        (AiAction::Summarize, "Summary"),
+        (AiAction::Translate, "Translate"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ar = Rect::new(area.x + pad + i as f32 * (aw + gap), y, aw, 26.0);
+        let active = st.ai.action == act;
+        d2d.fill_rounded(ar.x, ar.y, ar.w, ar.h, 6.0, if active { accent.with_alpha(0.16) } else { t.control_bg });
+        d2d.stroke_rounded(ar, 6.0, if active { accent } else { t.divider }, 1.0);
+        d2d.draw_ui_text(
+            lbl,
+            ar,
+            9.8,
+            if active { t.text_bright } else { t.text_muted },
+            TextStyle::new(active, TextAlign::Center, true),
+        );
+        st.push_hit(ar, HitAction::AiSetAction(act));
+    }
+    y += 34.0;
+
+    // 3. Target language selector when Translate is active (strictly NO Bengali).
+    if st.ai.action == AiAction::Translate {
+        let lr = Rect::new(area.x + pad, y, cw, 26.0);
+        let open = st.ai.popup == AiPopup::TargetLang;
+        d2d.fill_rounded(lr.x, lr.y, lr.w, lr.h, 6.0, if open { t.control_active } else { t.control_bg });
+        d2d.stroke_rounded(lr, 6.0, if open { accent } else { t.divider }, 1.0);
+        d2d.draw_ui_text(
+            &format!("Auto → {}", st.ai.target_lang),
+            Rect::new(lr.x + 10.0, lr.y, lr.w - 28.0, lr.h),
+            10.4,
+            t.text_bright,
+            TextStyle::new(false, TextAlign::Left, true),
+        );
+        draw_down_chevron(d2d, lr.x + lr.w - 12.0, lr.y + lr.h * 0.5, t.text_muted);
+        st.push_hit(lr, HitAction::AiTogglePopup(AiPopup::TargetLang));
+        if open {
+            st.ai.popup_anchor = lr;
         }
+        y += 34.0;
     }
 
-    d2d.fill_rounded(shell.x, shell.y, shell.w, shell.h, 12.0, t.card_bg().with_alpha(0.97));
-    d2d.stroke_rounded(Rect::new(shell.x, shell.y, shell.w, shell.h), 12.0, t.border_focus.with_alpha(0.75), 1.0);
+    // 4. Model selector
+    d2d.draw_ui_text(
+        "Model",
+        Rect::new(area.x + pad, y, 48.0, 16.0),
+        10.0,
+        t.text_dim,
+        TextStyle::new(true, TextAlign::Left, true),
+    );
+    y += 19.0;
+    let cur_model = if st.cfg.local_ai_model.trim().is_empty() {
+        "No model detected"
+    } else {
+        st.cfg.local_ai_model.as_str()
+    };
+    let mr = Rect::new(area.x + pad, y, cw, 26.0);
+    let m_open = st.ai.popup == AiPopup::Model;
+    d2d.fill_rounded(mr.x, mr.y, mr.w, mr.h, 6.0, if m_open { t.control_active } else { t.control_bg });
+    d2d.stroke_rounded(mr, 6.0, if m_open { accent } else { t.divider }, 1.0);
+    d2d.draw_ui_text(
+        cur_model,
+        Rect::new(mr.x + 10.0, mr.y, mr.w - 28.0, mr.h),
+        10.2,
+        if st.cfg.local_ai_model.trim().is_empty() { t.text_dim } else { t.text_bright },
+        TextStyle::new(false, TextAlign::Left, true),
+    );
+    draw_down_chevron(d2d, mr.x + mr.w - 12.0, mr.y + mr.h * 0.5, t.text_muted);
+    st.push_hit(mr, HitAction::AiTogglePopup(AiPopup::Model));
+    if m_open {
+        st.ai.popup_anchor = mr;
+    }
+    y += 34.0;
 
-    let mut input_y = shell.y + 8.0;
-    if ai_mode {
-        let ry = shell.y + 8.0;
-        let bh = 24.0;
-        let mut lx = shell.x + 10.0;
-
-        // 1. Action dropdown pill (opens upward)
-        let act_lbl = st.ai.action.label();
-        let act_w = 88.0;
-        let act_r = Rect::new(lx, ry, act_w, bh);
-        let a_open = st.ai.popup == AiPopup::Action;
-        d2d.fill_rounded(act_r.x, act_r.y, act_r.w, act_r.h, 8.0, if a_open || st.is_hovered(act_r) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(Rect::new(act_r.x, act_r.y, act_r.w, act_r.h), 8.0, if a_open { t.settings_accent } else { t.divider }, 1.0);
-        d2d.draw_ui_text(act_lbl, Rect::new(act_r.x + 8.0, act_r.y, act_r.w - 22.0, bh), 10.4, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
-        draw_up_chevron(d2d, act_r.x + act_r.w - 10.0, act_r.y + bh * 0.5, t.text_muted);
-        st.push_hit(act_r, HitAction::AiTogglePopup(AiPopup::Action));
-        if a_open {
-            st.ai.popup_anchor = act_r;
+    // 5. Speed / reasoning level (Fast default for crisp CPU speed)
+    d2d.draw_ui_text(
+        "Speed",
+        Rect::new(area.x + pad, y, cw, 16.0),
+        10.0,
+        t.text_dim,
+        TextStyle::new(true, TextAlign::Left, true),
+    );
+    y += 19.0;
+    let th_box = Rect::new(area.x + pad, y, cw, 26.0);
+    d2d.fill_rounded(th_box.x, th_box.y, th_box.w, th_box.h, 6.0, t.code_bg());
+    d2d.stroke_rounded(th_box, 6.0, t.divider, 1.0);
+    let seg_w = (cw - 4.0) / 3.0;
+    for (i, lvl) in [AiThinkLevel::Fast, AiThinkLevel::Think, AiThinkLevel::Deep].into_iter().enumerate() {
+        let sr = Rect::new(th_box.x + 2.0 + i as f32 * seg_w, th_box.y + 2.0, seg_w, 22.0);
+        let active = st.cfg.local_ai_think == lvl;
+        if active {
+            d2d.fill_rounded(sr.x, sr.y, sr.w, sr.h, 5.0, t.control_active);
         }
-        lx += act_w + 6.0;
+        d2d.draw_ui_text(
+            lvl.label(),
+            sr,
+            10.0,
+            if active { t.text_bright } else { t.text_dim },
+            TextStyle::new(active, TextAlign::Center, true),
+        );
+        st.push_hit(sr, HitAction::AiSetThink(lvl));
+    }
+    y += 30.0;
+    let (hint_txt, hint_col) = match st.cfg.local_ai_think {
+        AiThinkLevel::Fast => ("Default · ~3–4s on CPU", t.inline_color("green")),
+        AiThinkLevel::Think => ("Reasoning · slower on CPU", t.inline_color("amber")),
+        AiThinkLevel::Deep => ("Deep · may take 30–60s+ on CPU", t.inline_color("amber")),
+    };
+    d2d.draw_ui_text(
+        hint_txt,
+        Rect::new(area.x + pad, y, cw, 16.0),
+        9.6,
+        hint_col,
+        TextStyle::new(false, TextAlign::Left, true),
+    );
+    y += 26.0;
 
-        // 2. Translate Auto -> Target pill (strictly NO Bengali)
-        if st.ai.action == AiAction::Translate {
-            let l_lbl = format!("Auto → {}", st.ai.target_lang);
-            let lw = (l_lbl.chars().count() as f32 * 6.0 + 26.0).clamp(96.0, 140.0);
-            let lr = Rect::new(lx, ry, lw, bh);
-            let l_open = st.ai.popup == AiPopup::TargetLang;
-            d2d.fill_rounded(lr.x, lr.y, lr.w, lr.h, 8.0, if l_open || st.is_hovered(lr) { t.control_active } else { t.control_bg });
-            d2d.stroke_rounded(Rect::new(lr.x, lr.y, lr.w, lr.h), 8.0, if l_open { t.settings_accent } else { t.divider }, 1.0);
-            d2d.draw_ui_text(&l_lbl, Rect::new(lr.x + 8.0, lr.y, lr.w - 22.0, bh), 10.0, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
-            draw_up_chevron(d2d, lr.x + lr.w - 10.0, lr.y + bh * 0.5, t.text_muted);
-            st.push_hit(lr, HitAction::AiTogglePopup(AiPopup::TargetLang));
-            if l_open {
-                st.ai.popup_anchor = lr;
-            }
-        }
+    // 6. Optional brief note instruction (never a chatbot prompt!)
+    d2d.draw_ui_text(
+        "Optional hint",
+        Rect::new(area.x + pad, y, cw, 16.0),
+        10.0,
+        t.text_dim,
+        TextStyle::new(true, TextAlign::Left, true),
+    );
+    y += 19.0;
+    let hr = Rect::new(area.x + pad, y, cw, 28.0);
+    let h_focused = st.input_focus == InputFocus::AiPrompt;
+    d2d.fill_rounded(hr.x, hr.y, hr.w, hr.h, 6.0, t.code_bg());
+    d2d.stroke_rounded(hr, 6.0, if h_focused { t.border_focus } else { t.divider }, 1.0);
+    let caret = if h_focused && (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) {
+        "|"
+    } else {
+        ""
+    };
+    let h_disp = if st.ai.prompt.is_empty() {
+        format!("{caret}e.g. concise bullet list…")
+    } else {
+        format!("{}{caret}", st.ai.prompt)
+    };
+    d2d.draw_ui_text(
+        &h_disp,
+        Rect::new(hr.x + 8.0, hr.y, hr.w - 16.0, hr.h),
+        10.0,
+        if st.ai.prompt.is_empty() { t.text_dim } else { t.text_bright },
+        TextStyle::new(false, TextAlign::Left, true),
+    );
+    st.push_hit(hr, HitAction::FocusAiPrompt);
 
-        // Right side: Thinking pills + Model dropdown (opens upward)
-        let mut rx = shell.x + shell.w - 10.0;
-        let tw = 132.0;
-        let th_box = Rect::new(rx - tw, ry, tw, bh);
-        d2d.fill_rounded(th_box.x, th_box.y, th_box.w, th_box.h, 8.0, t.code_bg());
-        d2d.stroke_rounded(Rect::new(th_box.x, th_box.y, th_box.w, th_box.h), 8.0, t.divider, 1.0);
-        let seg_w = (tw - 4.0) / 3.0;
-        for (i, lvl) in [AiThinkLevel::Fast, AiThinkLevel::Think, AiThinkLevel::Deep].into_iter().enumerate() {
-            let sr = Rect::new(th_box.x + 2.0 + i as f32 * seg_w, th_box.y + 2.0, seg_w, bh - 4.0);
-            let active = st.cfg.local_ai_think == lvl;
-            if active {
-                d2d.fill_rounded(sr.x, sr.y, sr.w, sr.h, 6.0, t.control_active);
-            }
-            d2d.draw_ui_text(lvl.label(), Rect::new(sr.x, sr.y, sr.w, sr.h), 9.6, if active { t.text_bright } else { t.text_dim }, crate::ui::d2d::TextStyle::new(active, TextAlign::Center, true));
-            st.push_hit(sr, HitAction::AiSetThink(lvl));
-        }
-        rx = th_box.x - 6.0;
-
-        let cur_model = if st.cfg.local_ai_model.trim().is_empty() {
-            "No model"
-        } else {
-            st.cfg.local_ai_model.as_str()
+    // 7. Bottom sticky footer: ONE Stop button while running, 2x2 actions when done, primary Run when idle.
+    let fy_bottom = area.y + area.h - 14.0;
+    if st.ai.running {
+        let elapsed_s = st.ai.started_at.map(|s| s.elapsed().as_secs_f32()).unwrap_or(0.0);
+        let verb = match st.ai.action {
+            AiAction::Organize => "Organizing…",
+            AiAction::Summarize => "Summarizing…",
+            AiAction::Translate => "Translating…",
         };
-        let mw = (cur_model.chars().count() as f32 * 6.0 + 28.0).clamp(84.0, 150.0);
-        let mr = Rect::new((rx - mw).max(lx + 8.0), ry, mw.min((rx - lx - 8.0).max(54.0)), bh);
-        let m_open = st.ai.popup == AiPopup::Model;
-        d2d.fill_rounded(mr.x, mr.y, mr.w, mr.h, 8.0, if m_open || st.is_hovered(mr) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(Rect::new(mr.x, mr.y, mr.w, mr.h), 8.0, if m_open { t.settings_accent } else { t.divider }, 1.0);
-        d2d.draw_ui_text(cur_model, Rect::new(mr.x + 8.0, mr.y, mr.w - 22.0, bh), 9.8, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
-        draw_up_chevron(d2d, mr.x + mr.w - 10.0, mr.y + bh * 0.5, t.text_muted);
-        st.push_hit(mr, HitAction::AiTogglePopup(AiPopup::Model));
-        if m_open {
-            st.ai.popup_anchor = mr;
+        let stop_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        let sy = stop_r.y - 22.0;
+        d2d.fill_circle(area.x + pad + 5.0, sy + 8.0, 3.2, accent);
+        d2d.draw_ui_text(verb, Rect::new(area.x + pad + 14.0, sy, cw - 56.0, 16.0), 10.2, t.text_bright, TextStyle::new(true, TextAlign::Left, true));
+        d2d.draw_ui_text(
+            &format!("{elapsed_s:.1}s"),
+            Rect::new(area.x + area.w - pad - 48.0, sy, 48.0, 16.0),
+            10.0,
+            t.text_dim,
+            TextStyle::new(false, TextAlign::Right, true),
+        );
+        d2d.fill_rounded(stop_r.x, stop_r.y, stop_r.w, stop_r.h, 8.0, accent.with_alpha(0.16));
+        d2d.stroke_rounded(stop_r, 8.0, accent, 1.0);
+        d2d.draw_ui_text("■ Stop", stop_r, 10.8, accent, TextStyle::new(true, TextAlign::Center, true));
+        st.push_hit(stop_r, HitAction::AiStop);
+    } else if st.ai.result_open && !st.ai.result_text.trim().is_empty() {
+        let hw = (cw - 6.0) * 0.5;
+        let r2_y = fy_bottom - 26.0;
+        let r1_y = r2_y - 34.0;
+        let rep_r = Rect::new(area.x + pad, r1_y, hw, 28.0);
+        d2d.fill_rounded(rep_r.x, rep_r.y, rep_r.w, rep_r.h, 7.0, accent);
+        d2d.draw_ui_text("Replace Note", rep_r, 10.2, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+        st.push_hit(rep_r, HitAction::AiApplyReplace);
+        st.push_tip(rep_r, "Replace editor text (Ctrl+Z Undo-safe)");
+
+        let ins_r = Rect::new(area.x + pad + hw + 6.0, r1_y, hw, 28.0);
+        d2d.fill_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 7.0, t.control_active);
+        d2d.stroke_rounded(ins_r, 7.0, t.border_focus, 1.0);
+        d2d.draw_ui_text("Insert Below", ins_r, 10.2, t.text_bright, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(ins_r, HitAction::AiApplyInsert);
+
+        let cpy_r = Rect::new(area.x + pad, r2_y, hw, 26.0);
+        d2d.fill_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 7.0, t.control_bg);
+        d2d.stroke_rounded(cpy_r, 7.0, t.divider, 1.0);
+        d2d.draw_ui_text("Copy", cpy_r, 10.2, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(cpy_r, HitAction::AiCopyResult);
+
+        let dis_r = Rect::new(area.x + pad + hw + 6.0, r2_y, hw, 26.0);
+        d2d.fill_rounded(dis_r.x, dis_r.y, dis_r.w, dis_r.h, 7.0, t.control_bg);
+        d2d.stroke_rounded(dis_r, 7.0, t.divider, 1.0);
+        d2d.draw_ui_text("Discard", dis_r, 10.2, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(dis_r, HitAction::AiDiscard);
+    } else if st.ai.result_open && !st.ai.error_msg.is_empty() {
+        let dis_r = Rect::new(area.x + pad, fy_bottom - 28.0, cw, 28.0);
+        d2d.fill_rounded(dis_r.x, dis_r.y, dis_r.w, dis_r.h, 7.0, t.control_bg);
+        d2d.stroke_rounded(dis_r, 7.0, t.divider, 1.0);
+        d2d.draw_ui_text("Dismiss Error", dis_r, 10.4, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(dis_r, HitAction::AiDiscard);
+    } else {
+        let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        let can_run = online && st.active_note.is_some();
+        let lbl = if !online {
+            "Server Offline"
+        } else {
+            match st.ai.action {
+                AiAction::Organize => "Organize Note",
+                AiAction::Summarize => "Summarize Note",
+                AiAction::Translate => "Translate Note",
+            }
+        };
+        d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, if can_run { accent } else { t.control_bg });
+        if !can_run {
+            d2d.stroke_rounded(run_r, 8.0, t.divider, 1.0);
         }
-
-        input_y = shell.y + 40.0;
+        d2d.draw_ui_text(
+            lbl,
+            run_r,
+            10.8,
+            if can_run { t.main_bg } else { t.text_dim },
+            TextStyle::new(can_run, TextAlign::Center, true),
+        );
+        if can_run {
+            st.push_hit(run_r, HitAction::AiSubmit);
+        } else if !online {
+            st.push_hit(run_r, HitAction::OpenSettingsTab(SettingsTab::LocalAi));
+            st.push_tip(run_r, "Open Settings → Local AI");
+        }
     }
 
-    // Shared input box + rounded Enter arrow icon button (NO "Run" text).
-    let in_h = 38.0;
-    let btn_sz = 30.0;
-    let in_r = Rect::new(shell.x + 8.0, input_y, shell.w - 16.0, in_h);
-    let focused = if ai_mode {
-        st.input_focus == InputFocus::AiPrompt
-    } else {
-        st.input_focus == InputFocus::FlowChat
-    };
-    d2d.fill_rounded(in_r.x, in_r.y, in_r.w, in_r.h, 9.0, t.code_bg());
-    d2d.stroke_rounded(Rect::new(in_r.x, in_r.y, in_r.w, in_r.h), 9.0, if focused { t.border_focus } else { t.divider }, 1.0);
-    if ai_mode {
-        st.ai.prompt_rect = in_r;
-        st.push_hit(Rect::new(in_r.x, in_r.y, in_r.w - btn_sz - 10.0, in_r.h), HitAction::FocusAiPrompt);
-    } else {
-        st.flow.input_rect = in_r;
-        st.push_hit(Rect::new(in_r.x, in_r.y, in_r.w - btn_sz - 10.0, in_r.h), HitAction::FocusFlowInput);
-    }
-
-    let draft = if ai_mode { &st.ai.prompt } else { &st.flow.draft };
-    let placeholder = if ai_mode {
-        "Optional instruction — press Enter…"
-    } else {
-        "Write a thought — press Enter to append cleanly…"
-    };
-    let caret = if focused && (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) { "|" } else { "" };
-    let disp = if draft.is_empty() {
-        format!("{caret}{placeholder}")
-    } else {
-        format!("{draft}{caret}")
-    };
-    d2d.draw_ui_text(&disp, Rect::new(in_r.x + 12.0, in_r.y, (in_r.w - btn_sz - 24.0).max(40.0), in_r.h), 11.6, if draft.is_empty() { t.text_dim } else { t.text_bright }, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
-
-    let send_r = Rect::new(in_r.x + in_r.w - btn_sz - 4.0, in_r.y + 4.0, btn_sz, btn_sz);
-    let stop_mode = ai_mode && st.ai.running;
-    d2d.fill_rounded(send_r.x, send_r.y, send_r.w, send_r.h, 8.0, t.settings_accent);
-    if stop_mode {
-        d2d.fill_rounded(send_r.x + 9.5, send_r.y + 9.5, 11.0, 11.0, 2.0, t.main_bg);
-        st.push_hit(send_r, HitAction::AiStop);
-        st.push_tip(send_r, "Stop");
-    } else {
-        draw_enter_arrow(d2d, send_r.x + btn_sz * 0.5, send_r.y + btn_sz * 0.5, t.main_bg);
-        st.push_hit(send_r, if ai_mode { HitAction::AiSubmit } else { HitAction::FlowSubmit });
-        st.push_tip(send_r, "Enter");
-    }
-
-    // Draw upward-opening custom dark Matte Metal popover above the anchor button.
-    if ai_mode && st.ai.popup != AiPopup::None {
-        draw_upward_popup(d2d, st, area);
+    // 8. Solid dark popover list drawn last over the side panel (never clips off-screen or bleeds white).
+    if st.ai.popup != AiPopup::None {
+        draw_side_popup(d2d, st, area);
     } else {
         st.ai.popup_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
     }
 }
 
-fn draw_upward_popup(d2d: &mut D2d, st: &mut AppState, area: Rect) {
+fn draw_side_popup(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     let t = st.theme.clone();
     let anchor = st.ai.popup_anchor;
     let items: Vec<(String, bool, HitAction)> = match st.ai.popup {
-        AiPopup::Action => vec![
-            ("Organize".into(), st.ai.action == AiAction::Organize, HitAction::AiSetAction(AiAction::Organize)),
-            ("Summarize".into(), st.ai.action == AiAction::Summarize, HitAction::AiSetAction(AiAction::Summarize)),
-            ("Translate".into(), st.ai.action == AiAction::Translate, HitAction::AiSetAction(AiAction::Translate)),
-        ],
         AiPopup::TargetLang => TRANSLATE_TARGET_LANGS
             .iter()
             .map(|l| ((*l).to_string(), st.ai.target_lang == *l, HitAction::AiSetTargetLang((*l).to_string())))
@@ -492,28 +711,33 @@ fn draw_upward_popup(d2d: &mut D2d, st: &mut AppState, area: Rect) {
         }
         AiPopup::None => return,
     };
-    let row_h = 24.0;
-    let mw = match st.ai.popup {
-        AiPopup::Model => 176.0,
-        _ => 136.0,
-    };
+    let row_h = 22.0;
+    let mw = anchor.w.max(160.0);
     let mh = items.len() as f32 * row_h + 10.0;
-    let mx = match st.ai.popup {
-        AiPopup::Model => (anchor.x + anchor.w - mw).clamp(area.x + 8.0, (area.x + area.w - mw - 8.0).max(area.x + 8.0)),
-        _ => anchor.x.clamp(area.x + 8.0, (area.x + area.w - mw - 8.0).max(area.x + 8.0)),
+    let mx = anchor.x.clamp(area.x + 8.0, (area.x + area.w - mw - 8.0).max(area.x + 8.0));
+    let below_space = (area.y + area.h) - (anchor.y + anchor.h) - 10.0;
+    let my = if below_space >= mh {
+        anchor.y + anchor.h + 4.0
+    } else {
+        (anchor.y - mh - 4.0).max(area.y + 8.0)
     };
-    let my = (anchor.y - mh - 6.0).max(area.y + 8.0);
     let pr = Rect::new(mx, my, mw, mh);
     st.ai.popup_rect = pr;
 
-    d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 10.0, t.top_bg);
-    d2d.stroke_rounded(Rect::new(pr.x, pr.y, pr.w, pr.h), 10.0, t.border_focus, 1.0);
+    d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 8.0, t.top_bg);
+    d2d.stroke_rounded(pr, 8.0, t.border_focus, 1.0);
     for (i, (lbl, active, act)) in items.into_iter().enumerate() {
         let rr = Rect::new(pr.x + 4.0, pr.y + 5.0 + i as f32 * row_h, pr.w - 8.0, row_h);
         if active || st.is_hovered(rr) {
-            d2d.fill_rounded(rr.x, rr.y, rr.w, rr.h, 6.0, t.control_active);
+            d2d.fill_rounded(rr.x, rr.y, rr.w, rr.h, 5.0, t.control_active);
         }
-        d2d.draw_ui_text(&lbl, Rect::new(rr.x + 10.0, rr.y, rr.w - 18.0, rr.h), 10.6, if active { t.settings_accent } else { t.text_bright }, crate::ui::d2d::TextStyle::new(active, TextAlign::Left, true));
+        d2d.draw_ui_text(
+            &lbl,
+            Rect::new(rr.x + 8.0, rr.y, rr.w - 16.0, rr.h),
+            10.2,
+            if active { t.settings_accent } else { t.text_bright },
+            TextStyle::new(active, TextAlign::Left, true),
+        );
         st.push_hit(rr, act);
     }
 }

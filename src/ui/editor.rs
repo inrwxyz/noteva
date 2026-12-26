@@ -144,54 +144,6 @@ fn draw_toolbar(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     rx = save_r.x - 4.0;
 
     let chat_on = st.flow.active && st.cfg.flow_enabled;
-    let ai_on = st.ai.active && st.cfg.local_ai_enabled && st.ai.is_online();
-    if st.cfg.local_ai_enabled {
-        // 3-state AI button: hidden when disabled in Settings, grayed when server is offline, active when online.
-        let online = st.ai.is_online();
-        let ai_r = Rect::new(rx - 48.0, ty, 48.0, bh);
-        let ahov = online && st.is_hovered(ai_r);
-        let bg = if !online {
-            t.control_bg.with_alpha(0.45)
-        } else if ai_on || ahov {
-            t.control_active
-        } else {
-            t.control_bg
-        };
-        let border = if !online {
-            t.divider.with_alpha(0.55)
-        } else if ai_on {
-            t.settings_accent
-        } else {
-            t.divider
-        };
-        let fg = if !online {
-            t.text_dim.with_alpha(0.5)
-        } else if ai_on {
-            t.text_bright
-        } else {
-            t.text_muted
-        };
-        d2d.fill_rounded(ai_r.x, ai_r.y, ai_r.w, ai_r.h, 6.0, bg);
-        d2d.stroke_rounded(Rect::new(ai_r.x, ai_r.y, ai_r.w, ai_r.h), 6.0, border, 1.0);
-        crate::ui::ai_composer::draw_ai_spark_icon(
-            d2d,
-            ai_r.x + 12.0,
-            ai_r.y + bh * 0.5,
-            4.6,
-            if !online { t.text_dim.with_alpha(0.45) } else { t.settings_accent },
-        );
-        d2d.draw_ui_text("AI", Rect::new(ai_r.x + 19.0, ai_r.y, ai_r.w - 23.0, bh), 10.2, fg, crate::ui::d2d::TextStyle::new(ai_on, TextAlign::Center, true));
-        st.push_hit(ai_r, HitAction::ToggleAiMode);
-        st.push_tip(
-            ai_r,
-            if online {
-                "Toggle Local AI mode"
-            } else {
-                "Local AI server not running (Settings → Local AI)"
-            },
-        );
-        rx = ai_r.x - 4.0;
-    }
     if st.cfg.flow_enabled {
         let chat_r = Rect::new(rx - 58.0, ty, 58.0, bh);
         let chov = st.is_hovered(chat_r);
@@ -644,11 +596,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let (prev_ch, next_ch) = st.vault.chapter_neighbors_in_book(&active_entry.path, eff_book.as_deref());
     let has_nav = prev_ch.is_some() || next_ch.is_some();
     let chat_active = st.flow.active && st.cfg.flow_enabled;
-    let ai_active = st.ai.active && st.cfg.local_ai_enabled && st.ai.is_online();
-    let composer_h = if ai_active {
-        crate::ui::ai_composer::composer_height(true) + 22.0
-    } else if chat_active {
-        crate::ui::ai_composer::composer_height(false) + 22.0
+    let composer_h = if chat_active {
+        crate::ui::ai_composer::chat_composer_height() + 20.0
     } else {
         0.0
     };
@@ -669,26 +618,31 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     );
     st.editor_rect = body_r;
 
-    if ai_active && st.ai.result_open {
+    // Show clean result canvas only once AI finishes (or errors); while running, original note stays visible
+    // and the shared Thinking pill animates in the Chat Thinking slot + top-bar companion.
+    if st.cfg.local_ai_enabled && st.ai.result_open && !st.ai.running {
         st.active_ghost = None;
         st.popup_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
         crate::ui::ai_composer::draw_result_layer(d2d, st, body_r);
-        crate::ui::ai_composer::draw_composer(d2d, st, area, true);
+        if chat_active {
+            crate::ui::ai_composer::draw_chat_composer(d2d, st, area);
+        }
         draw_toolbar_popover(d2d, st, area);
         return;
     }
 
-    let is_live = !chat_active && !ai_active && st.editor_mode == EditorMode::Write && st.cfg.live_preview_edit;
-    if chat_active || ai_active || st.editor_mode == EditorMode::Read || is_live {
+    let is_live = !chat_active && st.editor_mode == EditorMode::Write && st.cfg.live_preview_edit;
+    if chat_active || st.editor_mode == EditorMode::Read || is_live {
         st.active_ghost = None;
         st.popup_rect = Rect::new(-200.0, -200.0, 0.0, 0.0);
         draw_reader_ex(d2d, st, body_r, is_live);
-        if ai_active {
-            crate::ui::ai_composer::draw_composer(d2d, st, area, true);
-        } else if chat_active {
-            crate::ui::ai_composer::draw_composer(d2d, st, area, false);
+        if chat_active {
+            crate::ui::ai_composer::draw_chat_composer(d2d, st, area);
         } else {
             draw_chapter_nav(d2d, st, area, eff_book, prev_ch, next_ch);
+            if st.ai.running {
+                crate::ui::ai_composer::draw_thinking_pill(d2d, st, area.x + pad_x, area.y + area.h - 14.0);
+            }
         }
         draw_toolbar_popover(d2d, st, area);
         return;
@@ -827,6 +781,9 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
 
     d2d.pop_clip();
     draw_chapter_nav(d2d, st, area, eff_book, prev_ch, next_ch);
+    if st.ai.running {
+        crate::ui::ai_composer::draw_thinking_pill(d2d, st, area.x + pad_x, area.y + area.h - 14.0);
+    }
 
     // Draw inline autocomplete popup near the caret (above body clip).
     if let Some((_trig, items)) = auto_popup {

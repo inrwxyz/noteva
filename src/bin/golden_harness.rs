@@ -583,25 +583,31 @@ fn main() {
     st.input_focus = InputFocus::Editor;
     snap("20_editor_write_matte_metal", &mut st, &mut d2d);
 
-    // 21. Unified AI Mode composer (Matte Metal, rounded, upward-opening dark Translate target popover, zero Bengali).
+    // 21. Option A: Pure single-border Chat bar + Right Side AI tab (`Info | Links | Outline | AI`)
+    // with dark Translate target popover open (zero Bengali) and Fast CPU speed default.
+    st.cfg.show_side_panel = true;
     st.cfg.local_ai_enabled = true;
     st.cfg.local_ai_model = "qwen3.5:2b".to_string();
-    st.cfg.local_ai_think = noteva::integrations::local_llm::AiThinkLevel::Think;
+    st.cfg.local_ai_think = noteva::integrations::local_llm::AiThinkLevel::Fast;
     st.ai.status = noteva::integrations::local_llm::LlmServerStatus::Online(vec![
         "qwen3.5:2b".to_string(),
         "qwen3.5:4b".to_string(),
     ]);
-    st.ai.active = true;
+    st.side_tab = SideTab::Ai;
+    st.flow.active = true;
+    st.flow.draft.clear();
+    st.flow.clear_runtime();
     st.ai.result_open = false;
+    st.ai.running = false;
     st.ai.action = noteva::integrations::local_llm::AiAction::Translate;
     st.ai.target_lang = "Spanish".to_string();
-    st.ai.prompt = "Keep tone crisp and concise".to_string();
+    st.ai.prompt.clear();
     st.ai.popup = noteva::ui::ai_composer::AiPopup::TargetLang;
-    st.input_focus = InputFocus::AiPrompt;
+    st.input_focus = InputFocus::FlowChat;
     st.editor_text = fs::read_to_string(&rich_doc).unwrap();
     st.editor_scroll = 0.0;
     snap("21_ai_composer_mode", &mut st, &mut d2d);
-    assert!(st.ai.popup_rect.w > 80.0, "upward dark popover must render in AI Mode");
+    assert!(st.ai.popup_rect.w > 80.0, "dark Translate popover must render inside side AI tab");
     assert!(
         !st.hit_zones.iter().any(|(_, a)| matches!(
             a,
@@ -611,13 +617,29 @@ fn main() {
         "Translate target popover must never include Bengali"
     );
 
-    // 22. Full-canvas in-place AI result layer with reasoning trace and Replace / Insert / Copy / Keep actions.
+    // 22. Option A running state: original note stays visible & untouched, shared Thinking pill appears
+    // above the single-border Chat bar AND orbiting Thinking companion animates in top bar; single Stop button.
     st.ai.close_popup();
     st.ai.action = noteva::integrations::local_llm::AiAction::Organize;
-    st.ai.result_open = true;
+    st.ai.running = true;
+    st.ai.result_open = false;
+    st.ai.started_at = Some(Instant::now() - std::time::Duration::from_millis(3100));
+    st.ai.thinking_text.clear();
+    st.ai.result_text.clear();
+    snap("22_ai_running_state", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiStop)));
+    assert_eq!(
+        st.hit_zones.iter().filter(|(_, a)| matches!(a, HitAction::AiStop)).count(),
+        1,
+        "Running AI state must render exactly ONE Stop button (no duplicate Cancel)"
+    );
+
+    // 23. Option A finished result layer (divider-free canvas preview + 2x2 actions in right AI tab).
     st.ai.running = false;
+    st.ai.started_at = None;
+    st.ai.result_open = true;
     st.ai.show_trace = true;
-    st.ai.last_meta = "Organized · 2.4s · qwen3.5:2b · Think".to_string();
+    st.ai.last_meta = "Organized · 3.4s · Fast · qwen3.5:2b".to_string();
     st.ai.thinking_text = "Detected headings, key constraints, and two action items. Preserved original wording while structuring Markdown sections.".to_string();
     st.ai.result_text = "# System Overview\n\n## Core Architecture\n- Offline desktop rendering with zero cloud dependency.\n- Atomic `.md` file writes keep local notes safe.\n\n## Next Steps\n- [ ] Review bundled chapter tabs.\n- [ ] Verify local model selection.".to_string();
     st.ai.result_scroll = 0.0;
@@ -627,8 +649,9 @@ fn main() {
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiCopyResult)));
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiDiscard)));
 
-    // 23. Settings → Local AI tab showing detected loopback models.
-    st.ai.active = false;
+    // 24. Settings → Local AI tab showing detected loopback models.
+    st.flow.active = false;
+    st.side_tab = SideTab::Info;
     st.ai.clear_result();
     st.cfg.show_side_panel = true;
     st.view = View::Settings;
@@ -704,6 +727,7 @@ fn name_to_static(s: &str) -> &'static str {
         "19_settings_matte_metal" => "19_settings_matte_metal",
         "20_editor_write_matte_metal" => "20_editor_write_matte_metal",
         "21_ai_composer_mode" => "21_ai_composer_mode",
+        "22_ai_running_state" => "22_ai_running_state",
         "22_ai_result_layer" => "22_ai_result_layer",
         "23_settings_local_ai" => "23_settings_local_ai",
         _ => "scene",

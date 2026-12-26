@@ -50,6 +50,7 @@ pub enum SideTab {
     Info,
     Links,
     Outline,
+    Ai,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +229,7 @@ pub enum HitAction {
     OpenActiveNoteMenu(f32, f32),
     OpenLocalGraph,
     OpenSideTab(SideTab),
+    OpenSettingsTab(SettingsTab),
     CopyActiveNotePath,
     ShowActiveNoteInFolder,
     ToggleColorPicker,

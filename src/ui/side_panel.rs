@@ -49,18 +49,20 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     let pad = 16.0;
     let cw = area.w - pad * 2.0;
 
-    // Compact Info / Links / Outline tab switcher
+    // Compact Info / Links / Outline (/ AI when Local AI is enabled in Settings) tab switcher.
+    if !st.cfg.local_ai_enabled && st.side_tab == SideTab::Ai {
+        st.side_tab = SideTab::Info;
+    }
     let tab_y = area.y + 10.0;
-    let gap = 4.0;
-    let tab_w = (cw - gap * 2.0) / 3.0;
-    for (idx, (lbl, tab)) in [
-        ("Info", SideTab::Info),
-        ("Links", SideTab::Links),
-        ("Outline", SideTab::Outline),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let tabs: Vec<(&str, SideTab)> = if st.cfg.local_ai_enabled {
+        vec![("Info", SideTab::Info), ("Links", SideTab::Links), ("Outline", SideTab::Outline), ("AI", SideTab::Ai)]
+    } else {
+        vec![("Info", SideTab::Info), ("Links", SideTab::Links), ("Outline", SideTab::Outline)]
+    };
+    let gap = if tabs.len() == 4 { 3.0 } else { 4.0 };
+    let tab_w = (cw - gap * (tabs.len() - 1) as f32) / tabs.len() as f32;
+    let tab_fs = if tabs.len() == 4 { 9.8 } else { 10.2 };
+    for (idx, (lbl, tab)) in tabs.into_iter().enumerate() {
         let tr = Rect::new(area.x + pad + idx as f32 * (tab_w + gap), tab_y, tab_w, 22.0);
         let active = st.side_tab == tab;
         d2d.fill_rounded(
@@ -68,11 +70,26 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             tr.y,
             tr.w,
             tr.h,
-            2.0,
+            if tab == SideTab::Ai { 5.0 } else { 2.0 },
             if active { t.control_active } else { t.control_bg },
         );
-        d2d.draw_ui_text(lbl, Rect::new(tr.x, tr.y, tr.w, tr.h), 10.2, if active { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(active, TextAlign::Center, true));
+        if tab == SideTab::Ai && active {
+            d2d.stroke_rounded(tr, 5.0, t.settings_accent.with_alpha(0.75), 1.0);
+        }
+        let fg = if tab == SideTab::Ai && active {
+            t.settings_accent
+        } else if active {
+            t.text_bright
+        } else {
+            t.text_muted
+        };
+        d2d.draw_ui_text(lbl, tr, tab_fs, fg, crate::ui::d2d::TextStyle::new(active, TextAlign::Center, true));
         st.push_hit(tr, HitAction::SetSideTab(tab));
+    }
+
+    if st.side_tab == SideTab::Ai && st.cfg.local_ai_enabled {
+        crate::ui::ai_composer::draw_side_ai_tab(d2d, st, area, pad, cw, tab_y + 32.0);
+        return;
     }
 
     let Some(entry) = st.active_note_entry().cloned() else {
@@ -91,6 +108,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             draw_outline_tab(d2d, st, area, pad, cw, tab_y + 34.0, &entry);
             return;
         }
+        SideTab::Ai => return,
     }
 
     let tags = extract_image_tags(&st.editor_text);
