@@ -60,6 +60,61 @@ pub fn spawn_ollama_serve(exe: &Path) -> Result<(), String> {
         .map_err(|e| format!("Failed to start Ollama: {e}"))
 }
 
+/// Stops any running local Ollama background server processes on explicit user request.
+pub fn stop_ollama_processes() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/IM", "ollama.exe", "/IM", "ollama app.exe", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(())
+    }
+}
+
+/// Installs Ollama via Windows Package Manager (`winget`) silently in the background.
+pub fn install_ollama_via_winget() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let status = Command::new("winget")
+            .args([
+                "install",
+                "--id",
+                "Ollama.Ollama",
+                "-e",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--silent",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("winget unavailable: {e}"))?;
+        if status.success() || find_ollama_exe().is_some() {
+            Ok(())
+        } else {
+            Err(format!("Ollama install exited with code {:?}", status.code()))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("1-Click Setup is Windows-only".to_string())
+    }
+}
+
 /// Normalizes `* [ ]` / `* [x]` task lines to `- [ ]` / `- [x]` outside fenced code blocks
 /// so Noteva always renders clickable interactive task checkboxes.
 pub fn normalize_task_checkboxes(md: &str) -> String {
@@ -137,6 +192,7 @@ impl AiThinkLevel {
 pub const TRANSLATE_TARGET_LANGS: &[&str] = &[
     "English",
     "Hindi",
+    "Bengali",
     "Spanish",
     "French",
     "German",
@@ -165,6 +221,10 @@ pub enum LlmJob {
     StartServer {
         url: String,
     },
+    StopServer,
+    InstallOllama {
+        url: String,
+    },
     PullModel {
         url: String,
         model: String,
@@ -186,6 +246,7 @@ pub enum LlmJob {
 pub enum LlmEvent {
     Status(LlmServerStatus),
     StartingServer,
+    InstallingOllama,
     PullProgress {
         status: String,
         pct: Option<f32>,
@@ -246,6 +307,35 @@ impl LocalLlmWorker {
                             }
                         }
                         let _ = ev_tx.send(LlmEvent::Status(final_st));
+                    }
+                    LlmJob::StopServer => {
+                        let _ = stop_ollama_processes();
+                        thread::sleep(Duration::from_millis(350));
+                        let _ = ev_tx.send(LlmEvent::Status(LlmServerStatus::Offline));
+                    }
+                    LlmJob::InstallOllama { url } => {
+                        let _ = ev_tx.send(LlmEvent::InstallingOllama);
+                        if let Err(e) = install_ollama_via_winget() {
+                            let _ = ev_tx.send(LlmEvent::Error(e));
+                            let _ = ev_tx.send(LlmEvent::Status(LlmServerStatus::Offline));
+                            continue;
+                        }
+                        if let Some(exe) = find_ollama_exe() {
+                            let _ = spawn_ollama_serve(&exe);
+                            let mut final_st = LlmServerStatus::Offline;
+                            for _ in 0..24 {
+                                thread::sleep(Duration::from_millis(500));
+                                let st = probe_models(&url);
+                                if matches!(st, LlmServerStatus::Online(_)) {
+                                    final_st = st;
+                                    break;
+                                }
+                            }
+                            let _ = ev_tx.send(LlmEvent::Status(final_st));
+                        } else {
+                            let _ = ev_tx.send(LlmEvent::Error("Installed, please restart Noteva or click Start Ollama.".to_string()));
+                            let _ = ev_tx.send(LlmEvent::Status(LlmServerStatus::Offline));
+                        }
                     }
                     LlmJob::PullModel { url, model, cancel } => {
                         match run_pull_stream(&url, &model, &cancel, &ev_tx) {
@@ -506,6 +596,42 @@ pub fn probe_models(raw_url: &str) -> LlmServerStatus {
     LlmServerStatus::Online(models)
 }
 
+/// Detects dominant source script so tiny local models translate reliably across Indic scripts.
+pub fn detect_source_language_hint(text: &str) -> &'static str {
+    let mut bn = 0usize;
+    let mut hi = 0usize;
+    let mut ar = 0usize;
+    let mut cjk = 0usize;
+    let mut cyr = 0usize;
+    for ch in text.chars() {
+        let u = ch as u32;
+        if (0x0980..=0x09FF).contains(&u) {
+            bn += 1;
+        } else if (0x0900..=0x097F).contains(&u) {
+            hi += 1;
+        } else if (0x0600..=0x06FF).contains(&u) {
+            ar += 1;
+        } else if (0x4E00..=0x9FFF).contains(&u) {
+            cjk += 1;
+        } else if (0x0400..=0x04FF).contains(&u) {
+            cyr += 1;
+        }
+    }
+    if bn >= 3 && bn >= hi {
+        "Bengali"
+    } else if hi >= 3 {
+        "Hindi"
+    } else if ar >= 3 {
+        "Arabic"
+    } else if cjk >= 3 {
+        "Chinese/Japanese"
+    } else if cyr >= 3 {
+        "Russian"
+    } else {
+        ""
+    }
+}
+
 pub fn build_prompt(
     action: AiAction,
     target_lang: &str,
@@ -516,7 +642,13 @@ pub fn build_prompt(
     let sys = match action {
         AiAction::Organize => "You are an offline Markdown writing assistant. Reorganize the user's note cleanly with proper headings, punctuation, paragraphs, and '- [ ]' task checkboxes (never '* [ ]') where actionable. Preserve original facts and language. Output ONLY the clean Markdown note with no preamble or commentary.",
         AiAction::Summarize => "You are an offline Markdown note summarizer. Produce a concise, clear Markdown summary with key bullet points preserving exact facts and language. Output ONLY the summary with no preamble or commentary.",
-        AiAction::Translate => "You are an offline translator. Translate the user's text naturally into the requested target language while keeping Markdown formatting intact. Output ONLY the translated text with no preamble or commentary.",
+        AiAction::Translate => match target_lang {
+            "Hindi" => "Translate the input to Hindi language using Hindi alphabet (देवनागरी). Preserve Markdown lines and '- [ ]' checkboxes. Example: Hello -> नमस्ते. Output only Hindi.",
+            "Bengali" => "Translate the input to Bengali language using Bengali alphabet (বাংলা). Preserve Markdown lines and '- [ ]' checkboxes. Example: Hello -> নমস্কার. Output only Bengali.",
+            "Arabic" => "Translate the input to Arabic language using Arabic alphabet (العربية). Preserve Markdown lines and '- [ ]' checkboxes. Output only Arabic.",
+            "Russian" => "Translate the input to Russian language using Cyrillic alphabet. Preserve Markdown lines and '- [ ]' checkboxes. Output only Russian.",
+            _ => "You are an offline translator. Translate every line into the requested target language while keeping Markdown formatting intact. Output only the translation.",
+        },
     };
     let extra = instruction.trim();
     let depth_note = if think == AiThinkLevel::Deep {
@@ -526,10 +658,16 @@ pub fn build_prompt(
     };
     let user = match action {
         AiAction::Translate => {
-            if extra.is_empty() {
-                format!("Target language: {target_lang}{depth_note}\n\n{note_text}")
+            let src = detect_source_language_hint(note_text);
+            let header = if src.is_empty() || src.eq_ignore_ascii_case(target_lang) {
+                format!("Translate to {target_lang}:")
             } else {
-                format!("Target language: {target_lang}\nInstruction: {extra}{depth_note}\n\n{note_text}")
+                format!("Translate from {src} to {target_lang}:")
+            };
+            if extra.is_empty() {
+                format!("{header}{depth_note}\n{note_text}")
+            } else {
+                format!("{header}\nInstruction: {extra}{depth_note}\n{note_text}")
             }
         }
         _ => {
@@ -862,9 +1000,11 @@ mod tests {
     }
 
     #[test]
-    fn translate_target_list_excludes_bengali() {
-        assert!(TRANSLATE_TARGET_LANGS
-            .iter()
-            .all(|l| !l.eq_ignore_ascii_case("bengali") && !l.eq_ignore_ascii_case("bangla")));
+    fn translate_target_list_includes_bengali_and_enforces_hindi_script() {
+        assert!(TRANSLATE_TARGET_LANGS.contains(&"Bengali"));
+        assert!(TRANSLATE_TARGET_LANGS.contains(&"Hindi"));
+        let (sys, user) = build_prompt(AiAction::Translate, "Hindi", AiThinkLevel::Fast, "আমি ভালো আছি", "");
+        assert!(sys.contains("देवनागरी") && sys.contains("नमस्ते"));
+        assert!(user.contains("Translate from Bengali to Hindi:"));
     }
 }

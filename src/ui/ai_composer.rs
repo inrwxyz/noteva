@@ -35,6 +35,7 @@ pub struct AiState {
     pub result_text: String,
     pub thinking_text: String,
     pub show_trace: bool,
+    pub compare_mode: bool,
     pub result_scroll: f32,
     pub result_max_scroll: f32,
     pub error_msg: String,
@@ -43,6 +44,7 @@ pub struct AiState {
     pub auto_probed: bool,
     pub ollama_found: bool,
     pub starting_server: bool,
+    pub installing_ollama: bool,
     pub pulling: bool,
     pub pull_pct: Option<f32>,
     pub pull_status: String,
@@ -67,6 +69,7 @@ impl AiState {
             result_text: String::new(),
             thinking_text: String::new(),
             show_trace: false,
+            compare_mode: false,
             result_scroll: 0.0,
             result_max_scroll: 0.0,
             error_msg: String::new(),
@@ -75,6 +78,7 @@ impl AiState {
             auto_probed: false,
             ollama_found: crate::integrations::local_llm::find_ollama_exe().is_some(),
             starting_server: false,
+            installing_ollama: false,
             pulling: false,
             pull_pct: None,
             pull_status: String::new(),
@@ -99,6 +103,7 @@ impl AiState {
         self.thinking_text.clear();
         self.error_msg.clear();
         self.show_trace = false;
+        self.compare_mode = false;
         self.result_scroll = 0.0;
         self.result_max_scroll = 0.0;
         self.started_at = None;
@@ -142,6 +147,58 @@ fn draw_enter_arrow(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
 fn draw_down_chevron(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
     d2d.draw_line(cx - 3.0, cy - 1.5, cx, cy + 1.5, col, 1.2);
     d2d.draw_line(cx, cy + 1.5, cx + 3.0, cy - 1.5, col, 1.2);
+}
+
+fn draw_replace_icon(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
+    d2d.draw_line(cx - 4.0, cy + 0.2, cx - 1.2, cy + 3.2, col, 1.5);
+    d2d.draw_line(cx - 1.2, cy + 3.2, cx + 4.2, cy - 3.0, col, 1.5);
+}
+
+fn draw_compare_icon(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
+    d2d.stroke_rounded(Rect::new(cx - 5.0, cy - 4.0, 10.0, 8.0), 1.5, col, 1.2);
+    d2d.draw_line(cx, cy - 3.8, cx, cy + 3.8, col, 1.2);
+}
+
+fn draw_copy_icon(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
+    d2d.stroke_rounded(Rect::new(cx - 4.2, cy - 4.2, 6.2, 6.2), 1.2, col, 1.15);
+    d2d.stroke_rounded(Rect::new(cx - 1.8, cy - 1.8, 6.2, 6.2), 1.2, col, 1.15);
+}
+
+fn draw_discard_icon(d2d: &D2d, cx: f32, cy: f32, col: Rgba) {
+    d2d.draw_line(cx - 3.4, cy - 3.4, cx + 3.4, cy + 3.4, col, 1.3);
+    d2d.draw_line(cx + 3.4, cy - 3.4, cx - 3.4, cy + 3.4, col, 1.3);
+}
+
+fn draw_icon_btn(
+    d2d: &mut D2d,
+    st: &mut AppState,
+    r: Rect,
+    lbl: &str,
+    colors: (Rgba, Rgba, Rgba),
+    bold: bool,
+    icon_kind: u8,
+) {
+    let (bg, border, fg) = colors;
+    d2d.fill_rounded(r.x, r.y, r.w, r.h, 7.0, bg);
+    if border.a > 0.01 {
+        d2d.stroke_rounded(r, 7.0, border, 1.0);
+    }
+    let icx = r.x + 14.0;
+    let icy = r.y + r.h * 0.5;
+    match icon_kind {
+        0 => draw_replace_icon(d2d, icx, icy, fg),
+        1 => draw_compare_icon(d2d, icx, icy, fg),
+        2 => draw_copy_icon(d2d, icx, icy, fg),
+        _ => draw_discard_icon(d2d, icx, icy, fg),
+    }
+    d2d.draw_ui_text(
+        lbl,
+        Rect::new(r.x + 22.0, r.y, (r.w - 26.0).max(16.0), r.h),
+        10.0,
+        fg,
+        TextStyle::new(bold, TextAlign::Center, true),
+    );
+    let _ = st;
 }
 
 /// Shared calm Thinking pill anchored right above the Chat composer slot.
@@ -368,46 +425,83 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
     let show_inline_footer = !st.cfg.show_side_panel;
     let footer_h = if show_inline_footer { 36.0 } else { 0.0 };
     let text_h = (body_r.y + body_r.h - content_y - footer_h - 4.0).max(40.0);
-    let wide: Vec<u16> = st.ai.result_text.encode_utf16().collect();
     let font_sz = st.cfg.editor_font_size;
-    d2d.push_clip(body_r.x, content_y, body_r.w, text_h);
-    if let Some(lo) = d2d.create_layout(&wide, (body_r.w - 6.0).max(80.0), 20_000.0, font_sz, false, false) {
-        let mut lm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
-        let _ = unsafe { lo.GetMetrics(&mut lm) };
-        st.ai.result_max_scroll = (lm.height + 24.0 - text_h).max(0.0);
+
+    if st.ai.compare_mode && !st.ai.result_text.trim().is_empty() {
+        // Side-by-side Compare view: Original note (left) vs AI Result (right).
+        let split_gap = 18.0;
+        let col_w = ((body_r.w - split_gap) * 0.5).max(80.0);
+        let left_x = body_r.x;
+        let right_x = body_r.x + col_w + split_gap;
+        let mid_x = body_r.x + col_w + split_gap * 0.5;
+        let col_lbl_h = 18.0;
+        d2d.draw_ui_text("Original", Rect::new(left_x, content_y, col_w, col_lbl_h), 9.8, t.text_dim, TextStyle::new(true, TextAlign::Left, true));
+        d2d.draw_ui_text("AI Result", Rect::new(right_x, content_y, col_w, col_lbl_h), 9.8, accent, TextStyle::new(true, TextAlign::Left, true));
+        d2d.draw_line(mid_x, content_y, mid_x, content_y + text_h, t.divider, 1.0);
+        let body_y = content_y + col_lbl_h + 6.0;
+        let body_h = (text_h - col_lbl_h - 6.0).max(32.0);
+        let orig_wide: Vec<u16> = st.editor_text.encode_utf16().collect();
+        let res_wide: Vec<u16> = st.ai.result_text.encode_utf16().collect();
+        let mut max_lh = 0.0_f32;
+        d2d.push_clip(body_r.x, body_y, body_r.w, body_h);
+        if let Some(lo_l) = d2d.create_layout(&orig_wide, (col_w - 4.0).max(40.0), 20_000.0, (font_sz - 0.8).max(11.5), false, false) {
+            let mut lm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+            let _ = unsafe { lo_l.GetMetrics(&mut lm) };
+            max_lh = max_lh.max(lm.height);
+            d2d.draw_layout(&lo_l, left_x, body_y - st.ai.result_scroll, t.text_muted);
+        }
+        if let Some(lo_r) = d2d.create_layout(&res_wide, (col_w - 4.0).max(40.0), 20_000.0, (font_sz - 0.8).max(11.5), false, false) {
+            let mut lm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+            let _ = unsafe { lo_r.GetMetrics(&mut lm) };
+            max_lh = max_lh.max(lm.height);
+            d2d.draw_layout(&lo_r, right_x, body_y - st.ai.result_scroll, t.text_bright);
+        }
+        st.ai.result_max_scroll = (max_lh + 24.0 - body_h).max(0.0);
         st.ai.result_scroll = st.ai.result_scroll.clamp(0.0, st.ai.result_max_scroll);
-        d2d.draw_layout(&lo, body_r.x, content_y - st.ai.result_scroll, t.text_bright);
+        d2d.pop_clip();
+    } else {
+        let wide: Vec<u16> = st.ai.result_text.encode_utf16().collect();
+        d2d.push_clip(body_r.x, content_y, body_r.w, text_h);
+        if let Some(lo) = d2d.create_layout(&wide, (body_r.w - 6.0).max(80.0), 20_000.0, font_sz, false, false) {
+            let mut lm = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+            let _ = unsafe { lo.GetMetrics(&mut lm) };
+            st.ai.result_max_scroll = (lm.height + 24.0 - text_h).max(0.0);
+            st.ai.result_scroll = st.ai.result_scroll.clamp(0.0, st.ai.result_max_scroll);
+            d2d.draw_layout(&lo, body_r.x, content_y - st.ai.result_scroll, t.text_bright);
+        }
+        d2d.pop_clip();
     }
-    d2d.pop_clip();
 
     if show_inline_footer {
         let fy = body_r.y + body_r.h - footer_h + 6.0;
         let can_apply = !st.ai.result_text.trim().is_empty();
         let mut bx = body_r.x;
         if can_apply {
-            let rep_r = Rect::new(bx, fy, 98.0, 26.0);
-            d2d.fill_rounded(rep_r.x, rep_r.y, rep_r.w, rep_r.h, 8.0, accent);
-            d2d.draw_ui_text("Replace Note", rep_r, 10.4, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+            let rep_r = Rect::new(bx, fy, 108.0, 26.0);
+            draw_icon_btn(d2d, st, rep_r, "Replace", (accent, Rgba::from_rgba(0, 0, 0, 0), t.main_bg), true, 0);
             st.push_hit(rep_r, HitAction::AiApplyReplace);
             bx += rep_r.w + 6.0;
 
-            let ins_r = Rect::new(bx, fy, 88.0, 26.0);
-            d2d.fill_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 8.0, t.control_active);
-            d2d.stroke_rounded(ins_r, 8.0, t.border_focus, 1.0);
-            d2d.draw_ui_text("Insert Below", ins_r, 10.4, t.text_bright, TextStyle::new(false, TextAlign::Center, true));
-            st.push_hit(ins_r, HitAction::AiApplyInsert);
-            bx += ins_r.w + 6.0;
+            let cmp_on = st.ai.compare_mode;
+            let cmp_r = Rect::new(bx, fy, 92.0, 26.0);
+            draw_icon_btn(
+                d2d,
+                st,
+                cmp_r,
+                "Compare",
+                (if cmp_on { accent.with_alpha(0.18) } else { t.control_active }, if cmp_on { accent } else { t.border_focus }, if cmp_on { accent } else { t.text_bright }),
+                cmp_on,
+                1,
+            );
+            st.push_hit(cmp_r, HitAction::AiToggleCompare);
+            bx += cmp_r.w + 6.0;
 
-            let cpy_r = Rect::new(bx, fy, 52.0, 26.0);
-            d2d.fill_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 8.0, t.control_bg);
-            d2d.stroke_rounded(cpy_r, 8.0, t.divider, 1.0);
-            d2d.draw_ui_text("Copy", cpy_r, 10.4, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+            let cpy_r = Rect::new(bx, fy, 74.0, 26.0);
+            draw_icon_btn(d2d, st, cpy_r, "Copy", (t.control_bg, t.divider, t.text_muted), false, 2);
             st.push_hit(cpy_r, HitAction::AiCopyResult);
         }
-        let dr = Rect::new(body_r.x + body_r.w - 72.0, fy, 72.0, 26.0);
-        d2d.fill_rounded(dr.x, dr.y, dr.w, dr.h, 8.0, t.control_bg);
-        d2d.stroke_rounded(dr, 8.0, t.divider, 1.0);
-        d2d.draw_ui_text("Discard", dr, 10.4, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        let dr = Rect::new(body_r.x + body_r.w - 82.0, fy, 82.0, 26.0);
+        draw_icon_btn(d2d, st, dr, "Discard", (t.control_bg, t.divider, t.text_muted), false, 3);
         st.push_hit(dr, HitAction::AiDiscard);
     }
 }
@@ -422,7 +516,9 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
     st.ai.popup_anchor = Rect::new(-200.0, -200.0, 0.0, 0.0);
 
     // 1. Compact connection status + refresh trigger
-    let (dot_col, status_lbl) = if st.ai.starting_server {
+    let (dot_col, status_lbl) = if st.ai.installing_ollama {
+        (accent, "Installing Ollama…".to_string())
+    } else if st.ai.starting_server {
         (accent, "Starting Ollama…".to_string())
     } else if st.ai.pulling {
         let pct_txt = st.ai.pull_pct.map(|p| format!("{}%", (p * 100.0).round() as u32)).unwrap_or_else(|| "…".to_string());
@@ -644,27 +740,30 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
         let r2_y = fy_bottom - 26.0;
         let r1_y = r2_y - 34.0;
         let rep_r = Rect::new(area.x + pad, r1_y, hw, 28.0);
-        d2d.fill_rounded(rep_r.x, rep_r.y, rep_r.w, rep_r.h, 7.0, accent);
-        d2d.draw_ui_text("Replace Note", rep_r, 10.2, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+        draw_icon_btn(d2d, st, rep_r, "Replace", (accent, Rgba::from_rgba(0, 0, 0, 0), t.main_bg), true, 0);
         st.push_hit(rep_r, HitAction::AiApplyReplace);
         st.push_tip(rep_r, "Replace editor text (Ctrl+Z Undo-safe)");
 
-        let ins_r = Rect::new(area.x + pad + hw + 6.0, r1_y, hw, 28.0);
-        d2d.fill_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 7.0, t.control_active);
-        d2d.stroke_rounded(ins_r, 7.0, t.border_focus, 1.0);
-        d2d.draw_ui_text("Insert Below", ins_r, 10.2, t.text_bright, TextStyle::new(false, TextAlign::Center, true));
-        st.push_hit(ins_r, HitAction::AiApplyInsert);
+        let cmp_on = st.ai.compare_mode;
+        let cmp_r = Rect::new(area.x + pad + hw + 6.0, r1_y, hw, 28.0);
+        draw_icon_btn(
+            d2d,
+            st,
+            cmp_r,
+            "Compare",
+            (if cmp_on { accent.with_alpha(0.18) } else { t.control_active }, if cmp_on { accent } else { t.border_focus }, if cmp_on { accent } else { t.text_bright }),
+            cmp_on,
+            1,
+        );
+        st.push_hit(cmp_r, HitAction::AiToggleCompare);
+        st.push_tip(cmp_r, "Compare original & AI result side-by-side");
 
         let cpy_r = Rect::new(area.x + pad, r2_y, hw, 26.0);
-        d2d.fill_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 7.0, t.control_bg);
-        d2d.stroke_rounded(cpy_r, 7.0, t.divider, 1.0);
-        d2d.draw_ui_text("Copy", cpy_r, 10.2, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        draw_icon_btn(d2d, st, cpy_r, "Copy", (t.control_bg, t.divider, t.text_muted), false, 2);
         st.push_hit(cpy_r, HitAction::AiCopyResult);
 
         let dis_r = Rect::new(area.x + pad + hw + 6.0, r2_y, hw, 26.0);
-        d2d.fill_rounded(dis_r.x, dis_r.y, dis_r.w, dis_r.h, 7.0, t.control_bg);
-        d2d.stroke_rounded(dis_r, 7.0, t.divider, 1.0);
-        d2d.draw_ui_text("Discard", dis_r, 10.2, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        draw_icon_btn(d2d, st, dis_r, "Discard", (t.control_bg, t.divider, t.text_muted), false, 3);
         st.push_hit(dis_r, HitAction::AiDiscard);
     } else if st.ai.result_open && !st.ai.error_msg.is_empty() {
         let dis_r = Rect::new(area.x + pad, fy_bottom - 28.0, cw, 28.0);
@@ -690,6 +789,11 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
         d2d.stroke_rounded(stop_r, 8.0, accent, 1.0);
         d2d.draw_ui_text("■ Cancel Download", stop_r, 10.4, accent, TextStyle::new(true, TextAlign::Center, true));
         st.push_hit(stop_r, HitAction::AiStop);
+    } else if st.ai.installing_ollama {
+        let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, t.control_bg);
+        d2d.stroke_rounded(run_r, 8.0, accent.with_alpha(0.6), 1.0);
+        d2d.draw_ui_text("Installing via winget…", run_r, 10.4, t.text_bright, TextStyle::new(true, TextAlign::Center, true));
     } else if st.ai.starting_server {
         let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
         d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, t.control_bg);
@@ -710,15 +814,20 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
         let (lbl, act, tip) = if st.ai.ollama_found {
             ("Start Ollama", HitAction::StartOllamaServer, "Launch local Ollama server in background")
         } else {
-            ("Get Ollama", HitAction::OpenOllamaDownload, "Open official Ollama download page")
+            ("1-Click Setup (winget)", HitAction::InstallOllamaOneClick, "Install Ollama silently via winget and start it")
         };
         d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, accent);
-        d2d.draw_ui_text(lbl, run_r, 10.8, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+        d2d.draw_ui_text(lbl, run_r, 10.4, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
         st.push_hit(run_r, act);
         st.push_tip(run_r, tip);
-        let set_r = Rect::new(area.x + pad, run_r.y - 24.0, cw, 18.0);
-        d2d.draw_ui_text("Open Local AI Settings", set_r, 9.6, t.text_dim, TextStyle::new(false, TextAlign::Center, true));
-        st.push_hit(set_r, HitAction::OpenSettingsTab(SettingsTab::LocalAi));
+        let sub_r = Rect::new(area.x + pad, run_r.y - 24.0, cw, 18.0);
+        if st.ai.ollama_found {
+            d2d.draw_ui_text("Open Local AI Settings", sub_r, 9.6, t.text_dim, TextStyle::new(false, TextAlign::Center, true));
+            st.push_hit(sub_r, HitAction::OpenSettingsTab(SettingsTab::LocalAi));
+        } else {
+            d2d.draw_ui_text("Manual download (ollama.com)", sub_r, 9.6, t.text_dim, TextStyle::new(false, TextAlign::Center, true));
+            st.push_hit(sub_r, HitAction::OpenOllamaDownload);
+        }
     } else {
         let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
         let can_run = st.active_note.is_some();

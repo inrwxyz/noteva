@@ -609,12 +609,11 @@ fn main() {
     snap("21_ai_composer_mode", &mut st, &mut d2d);
     assert!(st.ai.popup_rect.w > 80.0, "dark Translate popover must render inside side AI tab");
     assert!(
-        !st.hit_zones.iter().any(|(_, a)| matches!(
+        st.hit_zones.iter().any(|(_, a)| matches!(
             a,
-            HitAction::AiSetTargetLang(l)
-                if l.eq_ignore_ascii_case("bengali") || l.eq_ignore_ascii_case("bangla")
+            HitAction::AiSetTargetLang(l) if l.eq_ignore_ascii_case("bengali")
         )),
-        "Translate target popover must never include Bengali"
+        "Translate target popover must include Bengali"
     );
 
     // 22. Option A running state: original note stays visible & untouched, shared Thinking pill appears
@@ -645,9 +644,15 @@ fn main() {
     st.ai.result_scroll = 0.0;
     snap("22_ai_result_layer", &mut st, &mut d2d);
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiApplyReplace)));
-    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiApplyInsert)));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiToggleCompare)));
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiCopyResult)));
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::AiDiscard)));
+
+    // 23b. Side-by-side Compare view (Original left | AI Result right).
+    st.ai.compare_mode = true;
+    st.ai.result_scroll = 0.0;
+    snap("25_ai_compare_view", &mut st, &mut d2d);
+    st.ai.compare_mode = false;
 
     // 24. Settings → Local AI tab showing detected loopback models.
     st.flow.active = false;
@@ -741,6 +746,7 @@ fn name_to_static(s: &str) -> &'static str {
         "22_ai_result_layer" => "22_ai_result_layer",
         "23_settings_local_ai" => "23_settings_local_ai",
         "24_ai_beginner_setup" => "24_ai_beginner_setup",
+        "25_ai_compare_view" => "25_ai_compare_view",
         _ => "scene",
     }
 }

@@ -990,6 +990,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 match ev {
                     LlmEvent::Status(status) => {
                         ctx.st.ai.starting_server = false;
+                        ctx.st.ai.installing_ollama = false;
                         ctx.st.ai.ollama_found = crate::integrations::local_llm::find_ollama_exe().is_some();
                         if let LlmServerStatus::Online(ref mods) = status {
                             if !mods.is_empty() && !mods.iter().any(|m| m == &ctx.st.cfg.local_ai_model) {
@@ -1011,6 +1012,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     }
                     LlmEvent::StartingServer => {
                         ctx.st.ai.starting_server = true;
+                    }
+                    LlmEvent::InstallingOllama => {
+                        ctx.st.ai.installing_ollama = true;
                     }
                     LlmEvent::PullProgress { status, pct } => {
                         ctx.st.ai.pulling = true;
@@ -1071,6 +1075,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.ai.pulling = false;
                         ctx.st.ai.pull_pct = None;
                         ctx.st.ai.starting_server = false;
+                        ctx.st.ai.installing_ollama = false;
                         ctx.st.ai.result_open = true;
                         ctx.st.ai.cancel_flag = None;
                         ctx.st.ai.error_msg = e;

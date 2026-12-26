@@ -432,6 +432,21 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 url: ctx.st.cfg.local_ai_url.clone(),
             });
         }
+        HitAction::StopOllamaServer => {
+            ctx.st.ai.starting_server = false;
+            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::StopServer);
+            ctx.st.show_toast("Stopping Ollama…");
+        }
+        HitAction::InstallOllamaOneClick => {
+            if ctx.st.ai.installing_ollama {
+                return;
+            }
+            ctx.st.ai.installing_ollama = true;
+            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::InstallOllama {
+                url: ctx.st.cfg.local_ai_url.clone(),
+            });
+            ctx.st.show_toast("Installing Ollama via winget…");
+        }
         HitAction::OpenOllamaDownload => {
             let url = HSTRING::from(crate::integrations::local_llm::OLLAMA_DOWNLOAD_URL);
             unsafe {
@@ -577,25 +592,9 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.show_toast("Note replaced (Ctrl+Z to undo)");
             }
         }
-        HitAction::AiApplyInsert => {
-            if !ctx.st.ai.result_text.trim().is_empty() {
-                ctx.st.push_undo();
-                let base = ctx.st.editor_text.trim_end().to_string();
-                ctx.st.editor_text = if base.is_empty() {
-                    ctx.st.ai.result_text.clone()
-                } else {
-                    format!("{base}\n\n{}", ctx.st.ai.result_text)
-                };
-                let max_c = ctx.st.editor_text.chars().count();
-                ctx.st.caret = max_c;
-                ctx.st.sel_anchor = max_c;
-                ctx.st.editor_dirty = true;
-                ctx.st.last_edit_at = Some(Instant::now());
-                ctx.st.ai.clear_result();
-                ctx.st.ai.prompt.clear();
-                save_active(ctx, false);
-                ctx.st.show_toast("Inserted below (Ctrl+Z to undo)");
-            }
+        HitAction::AiToggleCompare => {
+            ctx.st.ai.compare_mode = !ctx.st.ai.compare_mode;
+            ctx.st.ai.result_scroll = 0.0;
         }
         HitAction::AiCopyResult => {
             if !ctx.st.ai.result_text.is_empty() {

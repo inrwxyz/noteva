@@ -696,7 +696,9 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             push_clipped(st, clip, det_r, HitAction::ProbeLocalAi);
             y += 36.0;
 
-            let (status_txt, status_col) = if st.ai.starting_server {
+            let (status_txt, status_col) = if st.ai.installing_ollama {
+                ("Installing Ollama via winget (takes a minute)…".to_string(), t.settings_accent)
+            } else if st.ai.starting_server {
                 ("Starting Ollama in background…".to_string(), t.settings_accent)
             } else if st.ai.pulling {
                 let pct = st.ai.pull_pct.map(|p| format!(" ({}%)", (p * 100.0).round() as u32)).unwrap_or_default();
@@ -708,22 +710,29 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                     LlmServerStatus::Online(mods) if mods.is_empty() => ("Server online, no models installed yet.".to_string(), t.inline_color("amber")),
                     LlmServerStatus::Online(mods) => (format!("Connected · {} model(s) detected", mods.len()), t.inline_color("green")),
                     LlmServerStatus::Offline if st.ai.ollama_found => ("Offline — Ollama is installed on this PC and ready to start.".to_string(), t.text_muted),
-                    LlmServerStatus::Offline => ("Ollama not installed yet — click Get Ollama below.".to_string(), t.text_muted),
+                    LlmServerStatus::Offline => ("Ollama not installed — use 1-Click Setup for quick install.".to_string(), t.text_muted),
                     LlmServerStatus::Error(e) => (e.clone(), Rgba::rgb(232, 108, 108)),
                 }
             };
             d2d.draw_ui_text(&status_txt, Rect::new(cx, y, cw, 18.0), 10.6, status_col, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
             y += 24.0;
-            if matches!(st.ai.status, LlmServerStatus::Offline | LlmServerStatus::Unknown) && !st.ai.starting_server {
-                let (btn_lbl, btn_act) = if st.ai.ollama_found {
-                    ("Start Ollama", HitAction::StartOllamaServer)
+            if matches!(st.ai.status, LlmServerStatus::Offline | LlmServerStatus::Unknown) && !st.ai.starting_server && !st.ai.installing_ollama {
+                if st.ai.ollama_found {
+                    let br = Rect::new(cx, y, 148.0, 26.0);
+                    d2d.fill_rounded(br.x, br.y, br.w, br.h, 6.0, t.settings_accent);
+                    d2d.draw_ui_text("Start Ollama", br, 10.6, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+                    push_clipped(st, clip, br, HitAction::StartOllamaServer);
                 } else {
-                    ("Get Ollama (ollama.com)", HitAction::OpenOllamaDownload)
-                };
-                let br = Rect::new(cx, y, 168.0, 26.0);
-                d2d.fill_rounded(br.x, br.y, br.w, br.h, 6.0, t.settings_accent);
-                d2d.draw_ui_text(btn_lbl, br, 10.6, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
-                push_clipped(st, clip, br, btn_act);
+                    let setup_r = Rect::new(cx, y, 198.0, 26.0);
+                    d2d.fill_rounded(setup_r.x, setup_r.y, setup_r.w, setup_r.h, 6.0, t.settings_accent);
+                    d2d.draw_ui_text("1-Click Setup (winget)", setup_r, 10.4, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+                    push_clipped(st, clip, setup_r, HitAction::InstallOllamaOneClick);
+                    let dl_r = Rect::new(cx + 206.0, y, 146.0, 26.0);
+                    d2d.fill_rounded(dl_r.x, dl_r.y, dl_r.w, dl_r.h, 6.0, t.control_bg);
+                    d2d.stroke_rounded(dl_r, 6.0, t.divider, 1.0);
+                    d2d.draw_ui_text("Download manually", dl_r, 10.0, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
+                    push_clipped(st, clip, dl_r, HitAction::OpenOllamaDownload);
+                }
                 y += 36.0;
             } else if matches!(st.ai.status, LlmServerStatus::Online(ref mods) if mods.is_empty()) && !st.ai.pulling {
                 let dl = Rect::new(cx, y, 198.0, 26.0);
@@ -735,7 +744,19 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 d2d.stroke_rounded(cp, 6.0, t.divider, 1.0);
                 d2d.draw_ui_text("Copy pull command", cp, 10.0, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
                 push_clipped(st, clip, cp, HitAction::CopyPullCommand);
+                let stop = Rect::new(cx + 348.0, y, 92.0, 26.0);
+                d2d.fill_rounded(stop.x, stop.y, stop.w, stop.h, 6.0, t.control_bg);
+                d2d.stroke_rounded(stop, 6.0, t.divider, 1.0);
+                d2d.draw_ui_text("Stop Ollama", stop, 10.0, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
+                push_clipped(st, clip, stop, HitAction::StopOllamaServer);
                 y += 36.0;
+            } else if matches!(st.ai.status, LlmServerStatus::Online(_)) {
+                let stop = Rect::new(cx, y, 112.0, 24.0);
+                d2d.fill_rounded(stop.x, stop.y, stop.w, stop.h, 6.0, t.control_bg);
+                d2d.stroke_rounded(stop, 6.0, t.divider, 1.0);
+                d2d.draw_ui_text("Stop Ollama", stop, 10.0, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
+                push_clipped(st, clip, stop, HitAction::StopOllamaServer);
+                y += 34.0;
             } else {
                 y += 8.0;
             }
