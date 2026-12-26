@@ -497,6 +497,14 @@ fn local_llm_loopback_mock_server_probes_streams_strips_think_and_cancels() {
                 thread::sleep(Duration::from_millis(60));
             }
         }
+        // Request 6: /api/chat exhausted inside thinking (done_reason=length, empty content)
+        if let Ok((mut s, _)) = listener.accept() {
+            let (_, body) = read_http_request(&mut s);
+            cap_clone.lock().unwrap().push(body);
+            let lines = "{\"message\":{\"thinking\":\"looping forever\"},\"done\":true,\"done_reason\":\"length\"}\n";
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{lines}");
+            let _ = s.write_all(resp.as_bytes());
+        }
     });
 
     // Probe plain + chunked.
@@ -570,7 +578,7 @@ fn local_llm_loopback_mock_server_probes_streams_strips_think_and_cancels() {
     // Cancel test.
     let cancel_flag = Arc::new(AtomicBool::new(false));
     worker.send(LlmJob::Generate {
-        url,
+        url: url.clone(),
         model: "qwen3.5:2b".to_string(),
         action: AiAction::Organize,
         target_lang: "Spanish".to_string(),
@@ -597,9 +605,37 @@ fn local_llm_loopback_mock_server_probes_streams_strips_think_and_cancels() {
     }
     assert!(saw_cancelled, "cancelling slow stream must emit LlmEvent::Cancelled");
 
+    // Exhausted-while-thinking must surface a clear Error instead of a blank Done screen.
+    worker.send(LlmJob::Generate {
+        url,
+        model: "qwen3.5:2b".to_string(),
+        action: AiAction::Translate,
+        target_lang: "Spanish".to_string(),
+        think: AiThinkLevel::Deep,
+        note_text: "long draft".to_string(),
+        instruction: "".to_string(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let mut saw_err = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && saw_err.is_none() {
+        for ev in worker.drain() {
+            match ev {
+                LlmEvent::Error(e) => saw_err = Some(e),
+                LlmEvent::Done { content, .. } => panic!("empty length-capped thinking must not emit Done (content={content:?})"),
+                _ => {}
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let err_msg = saw_err.expect("must emit clear Error when thinking runs out of tokens");
+    assert!(err_msg.contains("Fast"), "expected actionable Fast speed hint, got: {err_msg}");
+
     srv.join().unwrap();
     let bodies = captured_bodies.lock().unwrap();
-    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies.len(), 4);
     assert!(bodies[0].contains("\"think\":true"), "Think mode must pass think:true");
     assert!(bodies[1].contains("\"think\":false"), "Fast mode must pass think:false");
+    assert!(bodies[1].contains("\"num_predict\":1024"), "Fast mode must cap num_predict cleanly");
+    assert!(bodies[3].contains("\"num_predict\":3072"), "Deep mode must give token headroom");
 }

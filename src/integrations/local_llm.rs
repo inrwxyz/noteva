@@ -369,7 +369,7 @@ pub fn build_prompt(
     instruction: &str,
 ) -> (String, String) {
     let sys = match action {
-        AiAction::Organize => "You are an offline Markdown writing assistant. Reorganize the user's note cleanly with proper headings, punctuation, paragraphs, and task checkboxes (- [ ]) where actionable. Preserve original facts and language. Output ONLY the clean Markdown note with no preamble or commentary.",
+        AiAction::Organize => "You are an offline Markdown writing assistant. Reorganize the user's note cleanly with proper headings, punctuation, paragraphs, and '- [ ]' task checkboxes (never '* [ ]') where actionable. Preserve original facts and language. Output ONLY the clean Markdown note with no preamble or commentary.",
         AiAction::Summarize => "You are an offline Markdown note summarizer. Produce a concise, clear Markdown summary with key bullet points preserving exact facts and language. Output ONLY the summary with no preamble or commentary.",
         AiAction::Translate => "You are an offline translator. Translate the user's text naturally into the requested target language while keeping Markdown formatting intact. Output ONLY the translated text with no preamble or commentary.",
     };
@@ -434,12 +434,26 @@ fn run_chat_stream(
     if model.trim().is_empty() {
         return Err("Select an installed local model first".to_string());
     }
-    let (host_hdr, mut stream) = connect_loopback(raw_url, Duration::from_secs(90))?;
+    let read_timeout_s = match think {
+        AiThinkLevel::Fast => 60,
+        AiThinkLevel::Think => 120,
+        AiThinkLevel::Deep => 180,
+    };
+    let num_predict = match think {
+        AiThinkLevel::Fast => 1024,
+        AiThinkLevel::Think => 2048,
+        AiThinkLevel::Deep => 3072,
+    };
+    let (host_hdr, mut stream) = connect_loopback(raw_url, Duration::from_secs(read_timeout_s))?;
     let (sys, user) = build_prompt(action, target_lang, think, note_text, instruction);
     let payload = serde_json::json!({
         "model": model.trim(),
         "stream": true,
         "think": think.uses_thinking(),
+        "options": {
+            "num_predict": num_predict,
+            "temperature": 0.2
+        },
         "messages": [
             { "role": "system", "content": sys },
             { "role": "user", "content": user }
@@ -464,6 +478,7 @@ fn run_chat_stream(
     let mut full_content = String::new();
     let mut full_thinking = String::new();
     let mut pending_line = String::new();
+    let mut done_reason = String::new();
 
     let mut process_json_line = |line: &str| {
         let tr = line.trim();
@@ -471,6 +486,11 @@ fn run_chat_stream(
             return;
         }
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(tr) {
+            if let Some(dr) = val.get("done_reason").and_then(|v| v.as_str()) {
+                if !dr.is_empty() {
+                    done_reason = dr.to_string();
+                }
+            }
             if let Some(msg) = val.get("message") {
                 if let Some(th) = msg.get("thinking").and_then(|v| v.as_str()) {
                     if !th.is_empty() {
@@ -547,6 +567,15 @@ fn run_chat_stream(
     } else {
         format!("{}\n{}", full_thinking.trim(), inline_thought)
     };
+    if !cancel.load(Ordering::Relaxed) && clean_content.trim().is_empty() {
+        if done_reason == "length" && !combined_thought.is_empty() {
+            return Err("Model ran out of tokens while thinking — switch Speed to Fast and try again.".to_string());
+        }
+        if !combined_thought.is_empty() {
+            return Err("Model produced reasoning only with no final output — switch Speed to Fast and try again.".to_string());
+        }
+        return Err("Model returned an empty response.".to_string());
+    }
     Ok((clean_content, combined_thought))
 }
 
