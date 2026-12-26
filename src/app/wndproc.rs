@@ -989,13 +989,43 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 use crate::integrations::local_llm::{LlmEvent, LlmServerStatus};
                 match ev {
                     LlmEvent::Status(status) => {
+                        ctx.st.ai.starting_server = false;
+                        ctx.st.ai.ollama_found = crate::integrations::local_llm::find_ollama_exe().is_some();
                         if let LlmServerStatus::Online(ref mods) = status {
                             if !mods.is_empty() && !mods.iter().any(|m| m == &ctx.st.cfg.local_ai_model) {
                                 ctx.st.cfg.local_ai_model = mods[0].clone();
                                 ctx.st.cfg.save();
                             }
+                        } else if matches!(status, LlmServerStatus::Offline)
+                            && ctx.st.cfg.local_ai_autostart
+                            && ctx.st.ai.ollama_found
+                            && !ctx.st.ai.auto_started
+                        {
+                            ctx.st.ai.auto_started = true;
+                            ctx.st.ai.starting_server = true;
+                            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::StartServer {
+                                url: ctx.st.cfg.local_ai_url.clone(),
+                            });
                         }
                         ctx.st.ai.status = status;
+                    }
+                    LlmEvent::StartingServer => {
+                        ctx.st.ai.starting_server = true;
+                    }
+                    LlmEvent::PullProgress { status, pct } => {
+                        ctx.st.ai.pulling = true;
+                        ctx.st.ai.pull_status = status;
+                        if pct.is_some() {
+                            ctx.st.ai.pull_pct = pct;
+                        }
+                    }
+                    LlmEvent::PullDone { model } => {
+                        ctx.st.ai.pulling = false;
+                        ctx.st.ai.pull_pct = None;
+                        ctx.st.ai.cancel_flag = None;
+                        ctx.st.cfg.local_ai_model = model.clone();
+                        ctx.st.cfg.save();
+                        ctx.st.show_toast(format!("Installed {model}"));
                     }
                     LlmEvent::StreamStarted => {
                         ctx.st.ai.running = true;
@@ -1031,11 +1061,16 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     }
                     LlmEvent::Cancelled => {
                         ctx.st.ai.running = false;
+                        ctx.st.ai.pulling = false;
+                        ctx.st.ai.pull_pct = None;
                         ctx.st.ai.result_open = false;
                         ctx.st.ai.cancel_flag = None;
                     }
                     LlmEvent::Error(e) => {
                         ctx.st.ai.running = false;
+                        ctx.st.ai.pulling = false;
+                        ctx.st.ai.pull_pct = None;
+                        ctx.st.ai.starting_server = false;
                         ctx.st.ai.result_open = true;
                         ctx.st.ai.cancel_flag = None;
                         ctx.st.ai.error_msg = e;

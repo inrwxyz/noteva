@@ -254,6 +254,10 @@ impl SpellChecker {
                     continue;
                 }
                 let word: String = sample.chars().skip(start_char).take(len_char).collect();
+                // Skip non-Latin scripts (e.g. Bengali, Hindi, Arabic, CJK) when using a Latin spellcheck dictionary.
+                if is_latin_lang(&self.active_lang) && word.chars().any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic() && !('\u{00C0}'..='\u{024F}').contains(&c)) {
+                    continue;
+                }
                 self.cached_errors.push(SpellError {
                     start_char,
                     len_char,
@@ -300,9 +304,24 @@ impl SpellChecker {
     }
 }
 
+fn is_latin_lang(tag: &str) -> bool {
+    let base = tag.split('-').next().unwrap_or(tag).to_ascii_lowercase();
+    !matches!(base.as_str(), "bn" | "hi" | "ar" | "fa" | "ur" | "he" | "zh" | "ja" | "ko" | "ru" | "uk" | "el" | "th" | "ta" | "te" | "ml" | "kn" | "gu" | "pa")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_non_latin_words_under_english_spellcheck() {
+        assert!(is_latin_lang("en-US"));
+        assert!(!is_latin_lang("bn-BD"));
+        let bn_word = "বাংলা";
+        assert!(bn_word.chars().any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic() && !('\u{00C0}'..='\u{024F}').contains(&c)));
+        let en_word = "mistkae";
+        assert!(!en_word.chars().any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic() && !('\u{00C0}'..='\u{024F}').contains(&c)));
+    }
 
     #[test]
     fn skips_frontmatter_code_paths_and_identifiers() {

@@ -394,6 +394,7 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
         HitAction::ToggleLocalAiEnabled => {
             ctx.st.cfg.local_ai_enabled = !ctx.st.cfg.local_ai_enabled;
             ctx.st.cfg.save();
+            ctx.st.ai.ollama_found = crate::integrations::local_llm::find_ollama_exe().is_some();
             if ctx.st.cfg.local_ai_enabled {
                 ctx.st.ai.status = crate::integrations::local_llm::LlmServerStatus::Checking;
                 ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
@@ -404,12 +405,60 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                     flag.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 ctx.st.ai.running = false;
+                ctx.st.ai.pulling = false;
+                ctx.st.ai.starting_server = false;
                 ctx.st.ai.clear_result();
                 ctx.st.ai.close_popup();
                 if ctx.st.side_tab == SideTab::Ai {
                     ctx.st.side_tab = SideTab::Info;
                 }
             }
+        }
+        HitAction::ToggleLocalAiAutostart => {
+            ctx.st.cfg.local_ai_autostart = !ctx.st.cfg.local_ai_autostart;
+            ctx.st.cfg.save();
+        }
+        HitAction::StartOllamaServer => {
+            ctx.st.ai.ollama_found = crate::integrations::local_llm::find_ollama_exe().is_some();
+            if !ctx.st.ai.ollama_found {
+                ctx.st.show_toast("Ollama is not installed on this PC");
+                return;
+            }
+            if ctx.st.ai.starting_server {
+                return;
+            }
+            ctx.st.ai.starting_server = true;
+            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::StartServer {
+                url: ctx.st.cfg.local_ai_url.clone(),
+            });
+        }
+        HitAction::OpenOllamaDownload => {
+            let url = HSTRING::from(crate::integrations::local_llm::OLLAMA_DOWNLOAD_URL);
+            unsafe {
+                let _ = ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOW);
+            }
+            ctx.st.show_toast("Opened ollama.com/download");
+        }
+        HitAction::PullStarterModel => {
+            if ctx.st.ai.pulling {
+                return;
+            }
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            ctx.st.ai.pulling = true;
+            ctx.st.ai.pull_pct = Some(0.0);
+            ctx.st.ai.pull_status = "Starting download…".to_string();
+            ctx.st.ai.cancel_flag = Some(cancel.clone());
+            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::PullModel {
+                url: ctx.st.cfg.local_ai_url.clone(),
+                model: crate::integrations::local_llm::DEFAULT_STARTER_MODEL.to_string(),
+                cancel,
+            });
+        }
+        HitAction::CopyPullCommand => {
+            unsafe {
+                set_clipboard_text(ctx.hwnd, "ollama pull qwen3.5:2b");
+            }
+            ctx.st.show_toast("Copied: ollama pull qwen3.5:2b");
         }
         HitAction::FocusLocalAiUrl => {
             ctx.st.input_focus = InputFocus::LocalAiUrl;
@@ -509,6 +558,8 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 flag.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             ctx.st.ai.running = false;
+            ctx.st.ai.pulling = false;
+            ctx.st.ai.pull_pct = None;
             ctx.st.ai.clear_result();
         }
         HitAction::AiApplyReplace => {

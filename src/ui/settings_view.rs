@@ -181,7 +181,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         SettingsTab::Appearance => 560.0,
         SettingsTab::Typography => 430.0,
         SettingsTab::Writing => 640.0,
-        SettingsTab::LocalAi => 420.0 + st.ai.models().len() as f32 * 34.0,
+        SettingsTab::LocalAi => 520.0 + st.ai.models().len() as f32 * 34.0,
         SettingsTab::Vault => 480.0 + (st.cfg.external_folders.len() + trash_items.len()) as f32 * 34.0,
         SettingsTab::MusicSync => 290.0,
         SettingsTab::Discord => 340.0,
@@ -678,7 +678,9 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             d2d.draw_ui_text("Strict loopback connector (127.0.0.1 only). Zero cloud APIs and zero bundled model bloat.", Rect::new(cx, y, cw, 18.0), 10.8, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
             y += 28.0;
 
-            draw_toggle(d2d, st, clip, (cx, y, cw), ("Enable Local AI", "Default Off — hides the AI button completely when turned Off"), st.cfg.local_ai_enabled, HitAction::ToggleLocalAiEnabled);
+            draw_toggle(d2d, st, clip, (cx, y, cw), ("Enable Local AI", "Default Off — hides the AI side tab completely when turned Off"), st.cfg.local_ai_enabled, HitAction::ToggleLocalAiEnabled);
+            y += 50.0;
+            draw_toggle(d2d, st, clip, (cx, y, cw), ("Auto-start Ollama when needed", "Automatically launches local ollama.exe serve in the background if offline"), st.cfg.local_ai_autostart, HitAction::ToggleLocalAiAutostart);
             y += 52.0;
 
             d2d.draw_ui_text("Loopback server URL", Rect::new(cx, y, cw, 16.0), 11.2, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
@@ -694,16 +696,49 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             push_clipped(st, clip, det_r, HitAction::ProbeLocalAi);
             y += 36.0;
 
-            let (status_txt, status_col) = match &st.ai.status {
-                LlmServerStatus::Unknown => ("Not checked yet — click Detect Models.".to_string(), t.text_dim),
-                LlmServerStatus::Checking => ("Checking 127.0.0.1…".to_string(), t.settings_accent),
-                LlmServerStatus::Online(mods) if mods.is_empty() => ("Server online, no models installed (run: ollama pull qwen3.5:2b).".to_string(), t.inline_color("amber")),
-                LlmServerStatus::Online(mods) => (format!("Connected · {} model(s) detected", mods.len()), t.inline_color("green")),
-                LlmServerStatus::Offline => ("Offline — AI button stays grayed out until a local server runs.".to_string(), t.text_muted),
-                LlmServerStatus::Error(e) => (e.clone(), Rgba::rgb(232, 108, 108)),
+            let (status_txt, status_col) = if st.ai.starting_server {
+                ("Starting Ollama in background…".to_string(), t.settings_accent)
+            } else if st.ai.pulling {
+                let pct = st.ai.pull_pct.map(|p| format!(" ({}%)", (p * 100.0).round() as u32)).unwrap_or_default();
+                (format!("Downloading {}{pct}…", st.ai.pull_status), t.settings_accent)
+            } else {
+                match &st.ai.status {
+                    LlmServerStatus::Unknown => ("Not checked yet — click Detect Models.".to_string(), t.text_dim),
+                    LlmServerStatus::Checking => ("Checking 127.0.0.1…".to_string(), t.settings_accent),
+                    LlmServerStatus::Online(mods) if mods.is_empty() => ("Server online, no models installed yet.".to_string(), t.inline_color("amber")),
+                    LlmServerStatus::Online(mods) => (format!("Connected · {} model(s) detected", mods.len()), t.inline_color("green")),
+                    LlmServerStatus::Offline if st.ai.ollama_found => ("Offline — Ollama is installed on this PC and ready to start.".to_string(), t.text_muted),
+                    LlmServerStatus::Offline => ("Ollama not installed yet — click Get Ollama below.".to_string(), t.text_muted),
+                    LlmServerStatus::Error(e) => (e.clone(), Rgba::rgb(232, 108, 108)),
+                }
             };
             d2d.draw_ui_text(&status_txt, Rect::new(cx, y, cw, 18.0), 10.6, status_col, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
-            y += 28.0;
+            y += 24.0;
+            if matches!(st.ai.status, LlmServerStatus::Offline | LlmServerStatus::Unknown) && !st.ai.starting_server {
+                let (btn_lbl, btn_act) = if st.ai.ollama_found {
+                    ("Start Ollama", HitAction::StartOllamaServer)
+                } else {
+                    ("Get Ollama (ollama.com)", HitAction::OpenOllamaDownload)
+                };
+                let br = Rect::new(cx, y, 168.0, 26.0);
+                d2d.fill_rounded(br.x, br.y, br.w, br.h, 6.0, t.settings_accent);
+                d2d.draw_ui_text(btn_lbl, br, 10.6, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+                push_clipped(st, clip, br, btn_act);
+                y += 36.0;
+            } else if matches!(st.ai.status, LlmServerStatus::Online(ref mods) if mods.is_empty()) && !st.ai.pulling {
+                let dl = Rect::new(cx, y, 198.0, 26.0);
+                d2d.fill_rounded(dl.x, dl.y, dl.w, dl.h, 6.0, t.settings_accent);
+                d2d.draw_ui_text("Install qwen3.5:2b (2.7 GB)", dl, 10.4, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+                push_clipped(st, clip, dl, HitAction::PullStarterModel);
+                let cp = Rect::new(cx + 206.0, y, 134.0, 26.0);
+                d2d.fill_rounded(cp.x, cp.y, cp.w, cp.h, 6.0, t.control_bg);
+                d2d.stroke_rounded(cp, 6.0, t.divider, 1.0);
+                d2d.draw_ui_text("Copy pull command", cp, 10.0, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
+                push_clipped(st, clip, cp, HitAction::CopyPullCommand);
+                y += 36.0;
+            } else {
+                y += 8.0;
+            }
 
             d2d.draw_ui_text("Default thinking level", Rect::new(cx, y, cw, 18.0), 11.2, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
             y += 22.0;

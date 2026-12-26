@@ -659,7 +659,17 @@ fn main() {
     st.scroll_settings = 0.0;
     snap("23_settings_local_ai", &mut st, &mut d2d);
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::ToggleLocalAiEnabled)));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::ToggleLocalAiAutostart)));
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::ProbeLocalAi)));
+
+    // 25. Beginner 1-click model setup inside AI side tab (server online, zero models yet).
+    st.view = View::Write;
+    st.side_tab = SideTab::Ai;
+    st.ai.status = noteva::integrations::local_llm::LlmServerStatus::Online(Vec::new());
+    st.cfg.local_ai_model.clear();
+    snap("24_ai_beginner_setup", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::PullStarterModel)));
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CopyPullCommand)));
 
     let mut failed = false;
     if !capture_mode {
@@ -730,6 +740,7 @@ fn name_to_static(s: &str) -> &'static str {
         "22_ai_running_state" => "22_ai_running_state",
         "22_ai_result_layer" => "22_ai_result_layer",
         "23_settings_local_ai" => "23_settings_local_ai",
+        "24_ai_beginner_setup" => "24_ai_beginner_setup",
         _ => "scene",
     }
 }

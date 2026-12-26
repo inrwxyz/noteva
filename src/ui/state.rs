@@ -252,6 +252,11 @@ pub enum HitAction {
 
     ToggleAiMode,
     ToggleLocalAiEnabled,
+    ToggleLocalAiAutostart,
+    StartOllamaServer,
+    OpenOllamaDownload,
+    PullStarterModel,
+    CopyPullCommand,
     FocusLocalAiUrl,
     ProbeLocalAi,
     FocusAiPrompt,

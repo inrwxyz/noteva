@@ -41,6 +41,12 @@ pub struct AiState {
     pub cancel_flag: Option<Arc<AtomicBool>>,
     pub last_meta: String,
     pub auto_probed: bool,
+    pub ollama_found: bool,
+    pub starting_server: bool,
+    pub pulling: bool,
+    pub pull_pct: Option<f32>,
+    pub pull_status: String,
+    pub auto_started: bool,
 }
 
 impl AiState {
@@ -67,6 +73,12 @@ impl AiState {
             cancel_flag: None,
             last_meta: String::new(),
             auto_probed: false,
+            ollama_found: crate::integrations::local_llm::find_ollama_exe().is_some(),
+            starting_server: false,
+            pulling: false,
+            pull_pct: None,
+            pull_status: String::new(),
+            auto_started: false,
         }
     }
 
@@ -410,14 +422,22 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
     st.ai.popup_anchor = Rect::new(-200.0, -200.0, 0.0, 0.0);
 
     // 1. Compact connection status + refresh trigger
-    let (dot_col, status_lbl) = match &st.ai.status {
-        LlmServerStatus::Online(mods) if !mods.is_empty() => (
-            t.inline_color("green"),
-            format!("Connected · {} model{}", mods.len(), if mods.len() == 1 { "" } else { "s" }),
-        ),
-        LlmServerStatus::Online(_) => (t.inline_color("amber"), "Online · no models".to_string()),
-        LlmServerStatus::Checking => (accent, "Checking 127.0.0.1…".to_string()),
-        _ => (t.text_dim, "Offline · 127.0.0.1".to_string()),
+    let (dot_col, status_lbl) = if st.ai.starting_server {
+        (accent, "Starting Ollama…".to_string())
+    } else if st.ai.pulling {
+        let pct_txt = st.ai.pull_pct.map(|p| format!("{}%", (p * 100.0).round() as u32)).unwrap_or_else(|| "…".to_string());
+        (accent, format!("Downloading… {pct_txt}"))
+    } else {
+        match &st.ai.status {
+            LlmServerStatus::Online(mods) if !mods.is_empty() => (
+                t.inline_color("green"),
+                format!("Connected · {} model{}", mods.len(), if mods.len() == 1 { "" } else { "s" }),
+            ),
+            LlmServerStatus::Online(_) => (t.inline_color("amber"), "Online · no models".to_string()),
+            LlmServerStatus::Checking => (accent, "Checking 127.0.0.1…".to_string()),
+            _ if !st.ai.ollama_found => (t.text_dim, "Ollama not found".to_string()),
+            _ => (t.text_dim, "Offline · 127.0.0.1".to_string()),
+        }
     };
     d2d.fill_circle(area.x + pad + 4.0, y + 9.0, 3.2, dot_col);
     d2d.draw_ui_text(
@@ -550,7 +570,7 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
     }
     y += 30.0;
     let (hint_txt, hint_col) = match st.cfg.local_ai_think {
-        AiThinkLevel::Fast => ("Default · ~3–4s on CPU", t.inline_color("green")),
+        AiThinkLevel::Fast => ("Default · ~5–15s on CPU", t.inline_color("green")),
         AiThinkLevel::Think => ("Reasoning · slower on CPU", t.inline_color("amber")),
         AiThinkLevel::Deep => ("Deep · may take 30–60s+ on CPU", t.inline_color("amber")),
     };
@@ -652,17 +672,60 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
         d2d.stroke_rounded(dis_r, 7.0, t.divider, 1.0);
         d2d.draw_ui_text("Dismiss Error", dis_r, 10.4, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(dis_r, HitAction::AiDiscard);
+    } else if st.ai.pulling {
+        let stop_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        let pct = st.ai.pull_pct.unwrap_or(0.0).clamp(0.0, 1.0);
+        let bar_y = stop_r.y - 12.0;
+        d2d.fill_rounded(area.x + pad, bar_y, cw, 4.0, 2.0, t.control_bg);
+        if pct > 0.01 {
+            d2d.fill_rounded(area.x + pad, bar_y, cw * pct, 4.0, 2.0, accent);
+        }
+        let lbl = if st.ai.pull_status.is_empty() {
+            "Downloading qwen3.5:2b…".to_string()
+        } else {
+            st.ai.pull_status.clone()
+        };
+        d2d.draw_ui_text(&lbl, Rect::new(area.x + pad, bar_y - 18.0, cw, 16.0), 9.6, t.text_muted, TextStyle::new(false, TextAlign::Left, true));
+        d2d.fill_rounded(stop_r.x, stop_r.y, stop_r.w, stop_r.h, 8.0, accent.with_alpha(0.16));
+        d2d.stroke_rounded(stop_r, 8.0, accent, 1.0);
+        d2d.draw_ui_text("■ Cancel Download", stop_r, 10.4, accent, TextStyle::new(true, TextAlign::Center, true));
+        st.push_hit(stop_r, HitAction::AiStop);
+    } else if st.ai.starting_server {
+        let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, t.control_bg);
+        d2d.stroke_rounded(run_r, 8.0, accent.with_alpha(0.6), 1.0);
+        d2d.draw_ui_text("Starting Ollama…", run_r, 10.6, t.text_bright, TextStyle::new(true, TextAlign::Center, true));
+    } else if matches!(st.ai.status, LlmServerStatus::Online(ref mods) if mods.is_empty()) {
+        let dl_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        let cp_r = Rect::new(area.x + pad, dl_r.y - 26.0, cw, 22.0);
+        d2d.draw_ui_text("No model yet — 1-click starter:", Rect::new(area.x + pad, cp_r.y - 18.0, cw, 16.0), 9.6, t.text_dim, TextStyle::new(false, TextAlign::Left, true));
+        d2d.fill_rounded(cp_r.x, cp_r.y, cp_r.w, cp_r.h, 6.0, t.control_bg);
+        d2d.draw_ui_text("Copy: ollama pull qwen3.5:2b", cp_r, 9.6, t.text_muted, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(cp_r, HitAction::CopyPullCommand);
+        d2d.fill_rounded(dl_r.x, dl_r.y, dl_r.w, dl_r.h, 8.0, accent);
+        d2d.draw_ui_text("Install qwen3.5:2b (2.7 GB)", dl_r, 10.2, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+        st.push_hit(dl_r, HitAction::PullStarterModel);
+    } else if !online {
+        let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
+        let (lbl, act, tip) = if st.ai.ollama_found {
+            ("Start Ollama", HitAction::StartOllamaServer, "Launch local Ollama server in background")
+        } else {
+            ("Get Ollama", HitAction::OpenOllamaDownload, "Open official Ollama download page")
+        };
+        d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, accent);
+        d2d.draw_ui_text(lbl, run_r, 10.8, t.main_bg, TextStyle::new(true, TextAlign::Center, true));
+        st.push_hit(run_r, act);
+        st.push_tip(run_r, tip);
+        let set_r = Rect::new(area.x + pad, run_r.y - 24.0, cw, 18.0);
+        d2d.draw_ui_text("Open Local AI Settings", set_r, 9.6, t.text_dim, TextStyle::new(false, TextAlign::Center, true));
+        st.push_hit(set_r, HitAction::OpenSettingsTab(SettingsTab::LocalAi));
     } else {
         let run_r = Rect::new(area.x + pad, fy_bottom - 30.0, cw, 30.0);
-        let can_run = online && st.active_note.is_some();
-        let lbl = if !online {
-            "Server Offline"
-        } else {
-            match st.ai.action {
-                AiAction::Organize => "Organize Note",
-                AiAction::Summarize => "Summarize Note",
-                AiAction::Translate => "Translate Note",
-            }
+        let can_run = st.active_note.is_some();
+        let lbl = match st.ai.action {
+            AiAction::Organize => "Organize Note",
+            AiAction::Summarize => "Summarize Note",
+            AiAction::Translate => "Translate Note",
         };
         d2d.fill_rounded(run_r.x, run_r.y, run_r.w, run_r.h, 8.0, if can_run { accent } else { t.control_bg });
         if !can_run {
@@ -677,9 +740,6 @@ pub fn draw_side_ai_tab(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, 
         );
         if can_run {
             st.push_hit(run_r, HitAction::AiSubmit);
-        } else if !online {
-            st.push_hit(run_r, HitAction::OpenSettingsTab(SettingsTab::LocalAi));
-            st.push_tip(run_r, "Open Settings → Local AI");
         }
     }
 

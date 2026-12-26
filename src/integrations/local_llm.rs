@@ -4,11 +4,94 @@
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+/// Recommended lightweight starter model for beginner 1-click setup (~2.7 GB).
+pub const DEFAULT_STARTER_MODEL: &str = "qwen3.5:2b";
+pub const OLLAMA_DOWNLOAD_URL: &str = "https://ollama.com/download";
+
+/// Locates a local `ollama` executable without spawning a shell.
+pub fn find_ollama_exe() -> Option<PathBuf> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join("ollama.exe");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let cand = PathBuf::from(local).join("Programs").join("Ollama").join("ollama.exe");
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        let cand = PathBuf::from(pf).join("Ollama").join("ollama.exe");
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// Launches `ollama serve` detached with no console window.
+pub fn spawn_ollama_serve(exe: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(exe);
+    cmd.arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to start Ollama: {e}"))
+}
+
+/// Normalizes `* [ ]` / `* [x]` task lines to `- [ ]` / `- [x]` outside fenced code blocks
+/// so Noteva always renders clickable interactive task checkboxes.
+pub fn normalize_task_checkboxes(md: &str) -> String {
+    let mut in_fence = false;
+    let mut out = Vec::new();
+    for line in md.lines() {
+        let tr = line.trim_start();
+        if tr.starts_with("```") || tr.starts_with("~~~") {
+            in_fence = !in_fence;
+            out.push(line.to_string());
+            continue;
+        }
+        if !in_fence {
+            let lead_len = line.len() - tr.len();
+            let lead = &line[..lead_len];
+            if let Some(rest) = tr.strip_prefix("* [ ] ") {
+                out.push(format!("{lead}- [ ] {rest}"));
+                continue;
+            }
+            if let Some(rest) = tr.strip_prefix("* [x] ").or_else(|| tr.strip_prefix("* [X] ")) {
+                out.push(format!("{lead}- [x] {rest}"));
+                continue;
+            }
+            if let Some(rest) = tr.strip_prefix("* [  ] ") {
+                out.push(format!("{lead}- [ ] {rest}"));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +162,14 @@ pub enum LlmJob {
     Probe {
         url: String,
     },
+    StartServer {
+        url: String,
+    },
+    PullModel {
+        url: String,
+        model: String,
+        cancel: Arc<AtomicBool>,
+    },
     Generate {
         url: String,
         model: String,
@@ -94,6 +185,14 @@ pub enum LlmJob {
 #[derive(Debug, Clone)]
 pub enum LlmEvent {
     Status(LlmServerStatus),
+    StartingServer,
+    PullProgress {
+        status: String,
+        pct: Option<f32>,
+    },
+    PullDone {
+        model: String,
+    },
     StreamStarted,
     ThinkingDelta(String),
     ContentDelta(String),
@@ -120,6 +219,52 @@ impl LocalLlmWorker {
                     LlmJob::Probe { url } => {
                         let status = probe_models(&url);
                         let _ = ev_tx.send(LlmEvent::Status(status));
+                    }
+                    LlmJob::StartServer { url } => {
+                        let _ = ev_tx.send(LlmEvent::StartingServer);
+                        if matches!(probe_models(&url), LlmServerStatus::Online(_)) {
+                            let _ = ev_tx.send(LlmEvent::Status(probe_models(&url)));
+                            continue;
+                        }
+                        let Some(exe) = find_ollama_exe() else {
+                            let _ = ev_tx.send(LlmEvent::Error("Ollama is not installed on this PC.".to_string()));
+                            let _ = ev_tx.send(LlmEvent::Status(LlmServerStatus::Offline));
+                            continue;
+                        };
+                        if let Err(e) = spawn_ollama_serve(&exe) {
+                            let _ = ev_tx.send(LlmEvent::Error(e));
+                            let _ = ev_tx.send(LlmEvent::Status(LlmServerStatus::Offline));
+                            continue;
+                        }
+                        let mut final_st = LlmServerStatus::Offline;
+                        for _ in 0..24 {
+                            thread::sleep(Duration::from_millis(500));
+                            let st = probe_models(&url);
+                            if matches!(st, LlmServerStatus::Online(_)) {
+                                final_st = st;
+                                break;
+                            }
+                        }
+                        let _ = ev_tx.send(LlmEvent::Status(final_st));
+                    }
+                    LlmJob::PullModel { url, model, cancel } => {
+                        match run_pull_stream(&url, &model, &cancel, &ev_tx) {
+                            Ok(()) => {
+                                if cancel.load(Ordering::Relaxed) {
+                                    let _ = ev_tx.send(LlmEvent::Cancelled);
+                                } else {
+                                    let _ = ev_tx.send(LlmEvent::PullDone { model });
+                                    let _ = ev_tx.send(LlmEvent::Status(probe_models(&url)));
+                                }
+                            }
+                            Err(e) => {
+                                if cancel.load(Ordering::Relaxed) {
+                                    let _ = ev_tx.send(LlmEvent::Cancelled);
+                                } else {
+                                    let _ = ev_tx.send(LlmEvent::Error(e));
+                                }
+                            }
+                        }
                     }
                     LlmJob::Generate {
                         url,
@@ -559,7 +704,12 @@ fn run_chat_stream(
         }
     }
 
-    let (clean_content, inline_thought) = split_inline_thinking(&full_content);
+    let (raw_clean, inline_thought) = split_inline_thinking(&full_content);
+    let clean_content = if action == AiAction::Organize {
+        normalize_task_checkboxes(&raw_clean)
+    } else {
+        raw_clean
+    };
     let combined_thought = if inline_thought.is_empty() {
         full_thinking.trim().to_string()
     } else if full_thinking.trim().is_empty() {
@@ -579,9 +729,119 @@ fn run_chat_stream(
     Ok((clean_content, combined_thought))
 }
 
+fn run_pull_stream(
+    raw_url: &str,
+    model: &str,
+    cancel: &Arc<AtomicBool>,
+    ev_tx: &Sender<LlmEvent>,
+) -> Result<(), String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("Model name cannot be empty".to_string());
+    }
+    let (host_hdr, mut stream) = connect_loopback(raw_url, Duration::from_secs(120))?;
+    let payload = serde_json::json!({
+        "name": model,
+        "stream": true
+    });
+    let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    let req = format!(
+        "POST /api/pull HTTP/1.1\r\nHost: {host_hdr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(req.as_bytes())
+        .and_then(|_| stream.write_all(&body))
+        .map_err(|e| format!("Pull request failed: {e}"))?;
+
+    let mut reader = BufReader::new(stream);
+    let (code, chunked, _) = read_http_headers(&mut reader)?;
+    if code != 200 {
+        return Err(format!("Model pull returned HTTP {code}"));
+    }
+
+    let handle_line = |line: &str| {
+        let tr = line.trim();
+        if tr.is_empty() {
+            return;
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(tr) {
+            let status = val
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Downloading…")
+                .to_string();
+            let pct = match (
+                val.get("completed").and_then(|v| v.as_f64()),
+                val.get("total").and_then(|v| v.as_f64()),
+            ) {
+                (Some(c), Some(t)) if t > 0.0 => Some((c / t).clamp(0.0, 1.0) as f32),
+                _ => None,
+            };
+            let _ = ev_tx.send(LlmEvent::PullProgress { status, pct });
+        }
+    };
+
+    if chunked {
+        let mut pending = String::new();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut size_line = String::new();
+            let n = reader.read_line(&mut size_line).map_err(|e| format!("Pull stream failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            let hex = size_line.trim().split(';').next().unwrap_or("0");
+            let sz = usize::from_str_radix(hex, 16).unwrap_or(0);
+            if sz == 0 {
+                break;
+            }
+            let mut buf = vec![0u8; sz];
+            reader.read_exact(&mut buf).map_err(|e| format!("Pull chunk failed: {e}"))?;
+            let mut crlf = String::new();
+            let _ = reader.read_line(&mut crlf);
+            if let Ok(part) = std::str::from_utf8(&buf) {
+                pending.push_str(part);
+                while let Some(nl) = pending.find('\n') {
+                    let line = pending[..nl].to_string();
+                    pending.drain(..=nl);
+                    handle_line(&line);
+                }
+            }
+        }
+        if !pending.trim().is_empty() {
+            handle_line(&pending);
+        }
+    } else {
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).map_err(|e| format!("Pull stream failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            handle_line(&line);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizes_star_task_checkboxes_outside_code() {
+        let input = "* [ ] Buy milk\n  * [x] Done task\n```md\n* [ ] keep inside fence\n```";
+        let out = normalize_task_checkboxes(input);
+        assert!(out.contains("- [ ] Buy milk"));
+        assert!(out.contains("  - [x] Done task"));
+        assert!(out.contains("* [ ] keep inside fence"));
+    }
 
     #[test]
     fn loopback_validator_rejects_remote_and_https_urls() {

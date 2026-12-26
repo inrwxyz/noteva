@@ -505,6 +505,31 @@ fn local_llm_loopback_mock_server_probes_streams_strips_think_and_cancels() {
             let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{lines}");
             let _ = s.write_all(resp.as_bytes());
         }
+        // Request 7: /api/pull streaming download progress
+        if let Ok((mut s, _)) = listener.accept() {
+            let (head, body) = read_http_request(&mut s);
+            assert!(head.starts_with("POST /api/pull "));
+            assert!(body.contains("qwen3.5:2b"));
+            let lines = concat!(
+                "{\"status\":\"pulling manifest\"}\n",
+                "{\"status\":\"downloading\",\"completed\":50,\"total\":100}\n",
+                "{\"status\":\"success\",\"completed\":100,\"total\":100}\n"
+            );
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{lines}");
+            let _ = s.write_all(resp.as_bytes());
+        }
+        // Request 8: follow-up /api/tags probe after PullDone
+        if let Ok((mut s, _)) = listener.accept() {
+            let (head, _) = read_http_request(&mut s);
+            assert!(head.starts_with("GET /api/tags "));
+            let body = r#"{"models":[{"name":"qwen3.5:2b"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = s.write_all(resp.as_bytes());
+        }
     });
 
     // Probe plain + chunked.
@@ -607,7 +632,7 @@ fn local_llm_loopback_mock_server_probes_streams_strips_think_and_cancels() {
 
     // Exhausted-while-thinking must surface a clear Error instead of a blank Done screen.
     worker.send(LlmJob::Generate {
-        url,
+        url: url.clone(),
         model: "qwen3.5:2b".to_string(),
         action: AiAction::Translate,
         target_lang: "Spanish".to_string(),
@@ -630,6 +655,32 @@ fn local_llm_loopback_mock_server_probes_streams_strips_think_and_cancels() {
     }
     let err_msg = saw_err.expect("must emit clear Error when thinking runs out of tokens");
     assert!(err_msg.contains("Fast"), "expected actionable Fast speed hint, got: {err_msg}");
+
+    // 1-click beginner model pull streams progress and auto-probes installed models.
+    worker.send(LlmJob::PullModel {
+        url,
+        model: "qwen3.5:2b".to_string(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let mut saw_pct = false;
+    let mut saw_pull_done = false;
+    let mut saw_post_status = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !(saw_pull_done && saw_post_status) {
+        for ev in worker.drain() {
+            match ev {
+                LlmEvent::PullProgress { pct: Some(p), .. } if p >= 0.49 => saw_pct = true,
+                LlmEvent::PullDone { model } if model == "qwen3.5:2b" => saw_pull_done = true,
+                LlmEvent::Status(LlmServerStatus::Online(m)) if m.iter().any(|x| x == "qwen3.5:2b") => {
+                    saw_post_status = true;
+                }
+                LlmEvent::Error(e) => panic!("unexpected pull error: {e}"),
+                _ => {}
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(saw_pct && saw_pull_done && saw_post_status, "pull must emit progress, completion, and refreshed status");
 
     srv.join().unwrap();
     let bodies = captured_bodies.lock().unwrap();
