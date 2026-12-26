@@ -258,7 +258,7 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
             let pill_r = Rect::new(bar_x, py, pill_w, 24.0);
             let phase = el_ms / 150.0;
             d2d.fill_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.side_bg.with_alpha(0.92 * fade));
-            d2d.stroke_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
+            d2d.stroke_rounded(Rect::new(pill_r.x, pill_r.y, pill_r.w, pill_r.h), 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
 
             // Rotating glowing arc + pulsing core orb.
             let ocx = pill_r.x + 15.0;
@@ -266,7 +266,7 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
             let deg = (el_ms * 0.38) % 360.0;
             let pulse = 0.55 + 0.45 * (phase * 1.1).sin();
             d2d.stroke_circle(ocx, ocy, 6.2, t.settings_accent.with_alpha(0.22 * fade), 1.0);
-            d2d.stroke_arc(ocx, ocy, 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
+            d2d.stroke_arc((ocx, ocy), 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
             d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.9, t.text_bright.with_alpha(0.90 * fade));
 
             let dots = match ((el_ms / 240.0) as usize) % 4 {
@@ -275,18 +275,7 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
                 2 => "..",
                 _ => "...",
             };
-            d2d.draw_ui_text(
-                &format!("Thinking{dots}"),
-                pill_r.x + 28.0,
-                pill_r.y,
-                pill_w - 36.0,
-                24.0,
-                10.6,
-                t.text_bright.with_alpha(0.92 * fade),
-                true,
-                TextAlign::Left,
-                true,
-            );
+            d2d.draw_ui_text(&format!("Thinking{dots}"), Rect::new(pill_r.x + 28.0, pill_r.y, pill_w - 36.0, 24.0), 10.6, t.text_bright.with_alpha(0.92 * fade), crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         }
     }
 
@@ -294,7 +283,7 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
     let box_r = Rect::new(bar_x, bar_y, bar_w, bar_h);
     let focused = st.input_focus == InputFocus::FlowChat;
     d2d.fill_rounded(box_r.x, box_r.y, box_r.w, box_r.h, 2.0, t.control_bg);
-    d2d.stroke_rounded(box_r.x, box_r.y, box_r.w, box_r.h, 2.0, if focused { t.border_focus } else { t.divider }, 1.0);
+    d2d.stroke_rounded(Rect::new(box_r.x, box_r.y, box_r.w, box_r.h), 2.0, if focused { t.border_focus } else { t.divider }, 1.0);
     st.flow.input_rect = box_r;
 
     // Quick format chips inside left side of top bar row (keeps the input minimal).
@@ -311,23 +300,12 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
         if hov {
             d2d.fill_rounded(cr.x, cr.y, cr.w, cr.h, 2.0, t.control_active);
         }
-        d2d.draw_ui_text(lbl, cr.x, cr.y, cr.w, cr.h, 9.8, if hov { t.text_bright } else { t.text_dim }, false, TextAlign::Center, true);
+        d2d.draw_ui_text(lbl, Rect::new(cr.x, cr.y, cr.w, cr.h), 9.8, if hov { t.text_bright } else { t.text_dim }, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(cr, act.clone());
         st.push_tip(cr, tip);
         chip_x += *cw + 2.0;
     }
-    d2d.draw_ui_text(
-        "Enter to add  ·  Shift+Enter newline",
-        chip_x + 8.0,
-        chip_y,
-        (box_r.w - (chip_x - box_r.x) - 82.0).max(80.0),
-        18.0,
-        9.4,
-        t.text_dim.with_alpha(0.70),
-        false,
-        TextAlign::Right,
-        true,
-    );
+    d2d.draw_ui_text("Enter to add  ·  Shift+Enter newline", Rect::new(chip_x + 8.0, chip_y, (box_r.w - (chip_x - box_r.x) - 82.0).max(80.0), 18.0), 9.4, t.text_dim.with_alpha(0.70), crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
 
     // Send button on right side
     let send_r = Rect::new(box_r.x + box_r.w - 58.0, box_r.y + box_r.h - 27.0, 50.0, 21.0);
@@ -341,8 +319,8 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
         2.0,
         if can_send && shov { t.control_active } else if can_send { t.title_text.with_alpha(0.18) } else { t.control_bg },
     );
-    d2d.stroke_rounded(send_r.x, send_r.y, send_r.w, send_r.h, 2.0, if can_send { t.border_focus } else { t.divider }, 1.0);
-    d2d.draw_ui_text("Send", send_r.x, send_r.y, send_r.w, send_r.h, 10.2, if can_send { t.text_bright } else { t.text_dim }, can_send, TextAlign::Center, true);
+    d2d.stroke_rounded(Rect::new(send_r.x, send_r.y, send_r.w, send_r.h), 2.0, if can_send { t.border_focus } else { t.divider }, 1.0);
+    d2d.draw_ui_text("Send", Rect::new(send_r.x, send_r.y, send_r.w, send_r.h), 10.2, if can_send { t.text_bright } else { t.text_dim }, crate::ui::d2d::TextStyle::new(can_send, TextAlign::Center, true));
     st.push_hit(send_r, HitAction::FlowSubmit);
 
     // Draft text area
@@ -356,13 +334,13 @@ pub fn draw_chat_overlay(d2d: &mut D2d, st: &mut AppState, area: Rect, bar_h: f3
         st.flow.draft.as_str()
     };
     let scol = if st.flow.draft.is_empty() { t.text_dim } else { t.text_bright };
-    let caret_on = focused && (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0;
+    let caret_on = focused && (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2);
     let disp = if caret_on && !st.flow.draft.is_empty() {
         format!("{show}|")
     } else {
         show.to_string()
     };
-    d2d.draw_text(&disp, tx, ty, tw, th, 12.0, scol, false, TextAlign::Left, false);
+    d2d.draw_text(&disp, Rect::new(tx, ty, tw, th), 12.0, scol, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, false));
     if caret_on && st.flow.draft.is_empty() {
         d2d.fill_rect(tx, ty + 2.0, 1.4, 15.0, t.title_text);
     }

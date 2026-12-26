@@ -38,7 +38,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
         let a = (1.0 - p) * 0.65;
         let rw = 16.0 + p * 12.0;
         let rh = 12.0 + p * 10.0;
-        d2d.stroke_rounded(cx - rw * 0.5, cy - rh * 0.5, rw, rh, 2.0, t.title_text.with_alpha(a), 1.1);
+        d2d.stroke_rounded(Rect::new(cx - rw * 0.5, cy - rh * 0.5, rw, rh), 2.0, t.title_text.with_alpha(a), 1.1);
     }
     let ink = if home_act { t.title_text } else { t.text_muted };
     let spine = if home_act { t.text_bright } else { t.text_muted };
@@ -145,7 +145,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
     let jx = j_r.x + 14.0;
     let jy = j_r.y + 13.0;
     let jc = if st.view == View::Journal { t.title_text } else if j_act { t.text_bright } else { t.text_muted };
-    d2d.stroke_rounded(jx - 6.0, jy - 5.0, 12.0, 11.0, 1.5, jc, 1.3);
+    d2d.stroke_rounded(Rect::new(jx - 6.0, jy - 5.0, 12.0, 11.0), 1.5, jc, 1.3);
     d2d.draw_line(jx - 6.0, jy - 1.5, jx + 6.0, jy - 1.5, jc, 1.2);
     d2d.draw_line(jx - 3.0, jy - 7.0, jx - 3.0, jy - 4.0, jc, 1.3);
     d2d.draw_line(jx + 3.0, jy - 7.0, jx + 3.0, jy - 4.0, jc, 1.3);
@@ -187,7 +187,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
             d2d.fill_rounded(sp_r.x, sp_r.y, sp_r.w, sp_r.h, 2.0, if sp_hov { t.control_active } else { t.control_bg });
         }
         let sc = if sp_on { t.title_text } else { t.text_muted };
-        d2d.stroke_rounded(sp_r.x + 6.0, sp_r.y + 6.5, 14.0, 13.0, 1.5, sc, 1.2);
+        d2d.stroke_rounded(Rect::new(sp_r.x + 6.0, sp_r.y + 6.5, 14.0, 13.0), 1.5, sc, 1.2);
         d2d.draw_line(sp_r.x + 15.0, sp_r.y + 6.5, sp_r.x + 15.0, sp_r.y + 19.5, sc, 1.2);
         if sp_on {
             d2d.fill_rect(sp_r.x + 15.5, sp_r.y + 7.5, 4.0, 11.0, sc.with_alpha(0.35));
@@ -253,8 +253,8 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
             let deg = (ph * 95.0) % 360.0;
             let pulse = (ph * 1.9).sin() * 0.5 + 0.5;
             d2d.stroke_circle(ocx, ocy, 7.2, t.settings_accent.with_alpha(0.22 + pulse * 0.14), 1.0);
-            d2d.stroke_arc(ocx, ocy, 7.2, deg, 120.0, t.settings_accent, 1.6);
-            d2d.stroke_arc(ocx, ocy, 4.4, 360.0 - deg * 1.3, 95.0, t.text_bright.with_alpha(0.8), 1.2);
+            d2d.stroke_arc((ocx, ocy), 7.2, deg, 120.0, t.settings_accent, 1.6);
+            d2d.stroke_arc((ocx, ocy), 4.4, 360.0 - deg * 1.3, 95.0, t.text_bright.with_alpha(0.8), 1.2);
             d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.8, t.text_bright);
             st.push_tip(
                 bud_r,
@@ -300,7 +300,7 @@ pub fn draw(d2d: &mut crate::ui::d2d::D2d, st: &mut AppState, win_w: f32) {
             let ex = dx * 0.3;
             d2d.fill_circle(hcx - 1.8 + ex, hcy + 0.7, 0.9, head_col);
             d2d.fill_circle(hcx + 1.8 + ex, hcy + 0.7, 0.9, head_col);
-            d2d.stroke_arc(hcx, hcy + 0.4, 6.4, 195.0, 150.0, phone_col, 1.65);
+            d2d.stroke_arc((hcx, hcy + 0.4), 6.4, 195.0, 150.0, phone_col, 1.65);
             d2d.fill_rounded(hcx - 7.8, hcy - 1.7, 2.8, 5.2, 1.2, phone_col);
             d2d.fill_rounded(hcx + 5.0, hcy - 1.7, 2.8, 5.2, 1.2, phone_col);
             if playing && st.cfg.buddy_style == BuddyStyle::Sway {

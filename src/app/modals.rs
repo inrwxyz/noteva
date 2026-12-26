@@ -462,7 +462,7 @@ pub(crate) unsafe fn ime_read_string(hwnd: HWND, kind: windows::Win32::UI::Input
     }
     let byte_len = ImmGetCompositionStringW(himc, kind, None, 0);
     let out = if byte_len > 0 {
-        let mut buf = vec![0u16; (byte_len as usize + 1) / 2];
+        let mut buf = vec![0u16; (byte_len as usize).div_ceil(2)];
         let got = ImmGetCompositionStringW(himc, kind, Some(buf.as_mut_ptr() as *mut _), byte_len as u32);
         if got > 0 {
             let n = got as usize / 2;

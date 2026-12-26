@@ -1,4 +1,33 @@
+use crate::ui::state::Rect;
 use crate::ui::theme::{extract_dominant_color, Rgba};
+
+#[derive(Debug, Clone, Copy)]
+pub struct TextStyle {
+    pub bold: bool,
+    pub align: TextAlign,
+    pub vcenter: bool,
+}
+
+impl TextStyle {
+    pub const fn new(bold: bool, align: TextAlign, vcenter: bool) -> Self {
+        Self { bold, align, vcenter }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FontSpec {
+    pub bold: bool,
+    pub italic: bool,
+    pub wrap: bool,
+    pub align: TextAlign,
+    pub vcenter: bool,
+}
+
+impl FontSpec {
+    pub const fn new(bold: bool, italic: bool, wrap: bool, align: TextAlign, vcenter: bool) -> Self {
+        Self { bold, italic, wrap, align, vcenter }
+    }
+}
 use std::collections::HashMap;
 use windows::core::HSTRING;
 use windows::Foundation::Numerics::Matrix3x2;
@@ -343,7 +372,8 @@ impl D2d {
         }
     }
 
-    pub fn stroke_rounded(&self, x: f32, y: f32, w: f32, h: f32, r: f32, col: Rgba, sw: f32) {
+    pub fn stroke_rounded(&self, rect: Rect, r: f32, col: Rgba, sw: f32) {
+        let Rect { x, y, w, h } = rect;
         if w <= 0.0 || h <= 0.0 {
             return;
         }
@@ -400,14 +430,14 @@ impl D2d {
 
     pub fn stroke_arc(
         &self,
-        cx: f32,
-        cy: f32,
+        center: (f32, f32),
         r: f32,
         start_deg: f32,
         sweep_deg: f32,
         col: Rgba,
         sw: f32,
     ) {
+        let (cx, cy) = center;
         unsafe {
             let Ok(geo) = self._d2d_factory.CreatePathGeometry() else {
                 return;
@@ -442,14 +472,12 @@ impl D2d {
 
     pub fn fill_linear_gradient(
         &self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        rect: Rect,
         c0: Rgba,
         c1: Rgba,
         diag: bool,
     ) {
+        let Rect { x, y, w, h } = rect;
         if w <= 0.0 || h <= 0.0 {
             return;
         }
@@ -521,7 +549,10 @@ impl D2d {
         }
     }
 
-    pub fn fill_radial_glow(&self, cx: f32, cy: f32, rx: f32, ry: f32, inner: Rgba, x: f32, y: f32, w: f32, h: f32) {
+    pub fn fill_radial_glow(&self, center: (f32, f32), radii: (f32, f32), inner: Rgba, rect: Rect) {
+        let (cx, cy) = center;
+        let (rx, ry) = radii;
+        let Rect { x, y, w, h } = rect;
         unsafe {
             let stops = [
                 D2D1_GRADIENT_STOP { position: 0.0, color: inner.d2d() },
@@ -585,12 +616,9 @@ impl D2d {
         &mut self,
         family: &'static str,
         size: f32,
-        bold: bool,
-        italic: bool,
-        wrap: bool,
-        align: TextAlign,
-        vcenter: bool,
+        spec: FontSpec,
     ) -> Option<IDWriteTextFormat> {
+        let FontSpec { bold, italic, wrap, align, vcenter } = spec;
         let key = FormatKey {
             family,
             size_px_x10: (size * 10.0).round() as u32,
@@ -656,21 +684,18 @@ impl D2d {
     pub fn draw_text(
         &mut self,
         text: &str,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        rect: Rect,
         size: f32,
         col: Rgba,
-        bold: bool,
-        align: TextAlign,
-        vcenter: bool,
+        style: TextStyle,
     ) {
+        let Rect { x, y, w, h } = rect;
+        let TextStyle { bold, align, vcenter } = style;
         if w <= 1.0 || h <= 1.0 || text.is_empty() {
             return;
         }
         let fam = self.font_family;
-        let Some(fmt) = self.format_with_family(fam, size, bold, false, false, align, vcenter) else {
+        let Some(fmt) = self.format_with_family(fam, size, FontSpec::new(bold, false, false, align, vcenter)) else {
             return;
         };
         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -690,20 +715,17 @@ impl D2d {
     pub fn draw_ui_text(
         &mut self,
         text: &str,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        rect: Rect,
         size: f32,
         col: Rgba,
-        bold: bool,
-        align: TextAlign,
-        vcenter: bool,
+        style: TextStyle,
     ) {
+        let Rect { x, y, w, h } = rect;
+        let TextStyle { bold, align, vcenter } = style;
         if w <= 1.0 || h <= 1.0 || text.is_empty() {
             return;
         }
-        let Some(fmt) = self.format_with_family("Segoe UI", size, bold, false, false, align, vcenter) else {
+        let Some(fmt) = self.format_with_family("Segoe UI", size, FontSpec::new(bold, false, false, align, vcenter)) else {
             return;
         };
         let wide: Vec<u16> = text.encode_utf16().collect();
@@ -730,21 +752,20 @@ impl D2d {
         italic: bool,
     ) -> Option<IDWriteTextLayout> {
         let rtl = wide_starts_rtl(wide);
-        self.create_layout_dir(wide, max_w, max_h, size, bold, italic, rtl)
+        self.create_layout_dir(wide, (max_w, max_h), size, (bold, italic, rtl))
     }
 
     pub fn create_layout_dir(
         &mut self,
         wide: &[u16],
-        max_w: f32,
-        max_h: f32,
+        max_size: (f32, f32),
         size: f32,
-        bold: bool,
-        italic: bool,
-        rtl: bool,
+        flags: (bool, bool, bool),
     ) -> Option<IDWriteTextLayout> {
+        let (max_w, max_h) = max_size;
+        let (bold, italic, rtl) = flags;
         let fam = self.font_family;
-        let fmt = self.format_with_family(fam, size, bold, italic, true, TextAlign::Left, false)?;
+        let fmt = self.format_with_family(fam, size, FontSpec::new(bold, italic, true, TextAlign::Left, false))?;
         unsafe {
             let layout = self
                 .dwrite
@@ -780,9 +801,9 @@ impl D2d {
         // Minimal padlock body + closed/open shackle
         self.fill_rounded(cx - 4.0, cy - 1.0, 8.0, 6.0, 1.0, col);
         if locked {
-            self.stroke_arc(cx, cy - 1.5, 2.7, 180.0, 180.0, col, 1.25);
+            self.stroke_arc((cx, cy - 1.5), 2.7, 180.0, 180.0, col, 1.25);
         } else {
-            self.stroke_arc(cx + 1.5, cy - 2.2, 2.7, 180.0, 160.0, col, 1.25);
+            self.stroke_arc((cx + 1.5, cy - 2.2), 2.7, 180.0, 160.0, col, 1.25);
         }
     }
 
@@ -794,8 +815,8 @@ impl D2d {
 
     pub fn draw_eye_icon(&self, cx: f32, cy: f32, visible: bool, col: Rgba) {
         // Minimal symmetric eye contour drawn from two opposing arcs.
-        self.stroke_arc(cx, cy + 4.2, 8.2, 222.0, 96.0, col, 1.25);
-        self.stroke_arc(cx, cy - 4.2, 8.2, 42.0, 96.0, col, 1.25);
+        self.stroke_arc((cx, cy + 4.2), 8.2, 222.0, 96.0, col, 1.25);
+        self.stroke_arc((cx, cy - 4.2), 8.2, 42.0, 96.0, col, 1.25);
         if visible {
             self.fill_circle(cx, cy, 2.0, col);
         } else {

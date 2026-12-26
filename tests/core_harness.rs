@@ -210,7 +210,7 @@ fn external_folders_auto_detect_markdown_and_skip_hidden_dirs() {
     fs::write(ext.join(".hidden").join("ignored.md"), "# Hidden").unwrap();
 
     let mut v = Vault::open(dir.clone());
-    v.set_external_folders(&[ext.clone()], &HashMap::new());
+    v.set_external_folders(std::slice::from_ref(&ext), &HashMap::new());
 
     let found = v.notes.iter().find(|n| n.path == ext_file).expect("external note loaded");
     assert!(found.external);

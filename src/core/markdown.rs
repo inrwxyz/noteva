@@ -869,7 +869,7 @@ pub fn parse_inline_rich(src: &str) -> RichLine {
         }
 
         // Inline tag: `#tag` preceded by start-of-string or whitespace
-        if rest.starts_with('#') {
+        if let Some(after) = rest.strip_prefix('#') {
             let prev_ok = i == 0
                 || src[..i]
                     .chars()
@@ -877,7 +877,6 @@ pub fn parse_inline_rich(src: &str) -> RichLine {
                     .map(|c| c.is_whitespace() || c == '(' || c == '[')
                     .unwrap_or(true);
             if prev_ok {
-                let after = &rest[1..];
                 let tag_len = after.chars().take_while(|&c| is_tag_char(c)).map(char::len_utf8).sum::<usize>();
                 if tag_len > 0 {
                     let name = &after[..tag_len];

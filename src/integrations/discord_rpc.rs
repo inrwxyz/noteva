@@ -43,6 +43,12 @@ pub struct DiscordRpc {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+impl Default for DiscordRpc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DiscordRpc {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<RpcCommand>();

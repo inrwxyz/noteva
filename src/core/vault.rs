@@ -530,9 +530,7 @@ impl Vault {
         );
         let ch2 = "Notes on late-night projects, ideas, and tools built along the way.\n\n\
             Link back to [[01-beginnings]] anytime.\n";
-        let daily = format!(
-            "First entry inside Noteva. Continue drafting [[01-beginnings]] when ready.\n"
-        );
+        let daily = "First entry inside Noteva. Continue drafting [[01-beginnings]] when ready.\n".to_string();
         let story = "Rain lingered on the glass long after the last train pulled away. Only the station clock moved across the quiet platform.\n\n\
             Related draft: [[01-beginnings]].\n";
 

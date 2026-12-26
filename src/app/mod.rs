@@ -93,10 +93,14 @@ pub struct AppCtx {
 
 pub static mut APP_PTR: *mut AppCtx = std::ptr::null_mut();
 
+/// Loads the Noteva application icon from embedded resources or the adjacent `assets/` directory.
+///
+/// # Safety
+/// `hinst` must be a valid module instance handle (or default/null when falling back to files).
 pub unsafe fn load_app_icon(hinst: windows::Win32::Foundation::HINSTANCE, big: bool) -> HICON {
     let cx = GetSystemMetrics(if big { SM_CXICON } else { SM_CXSMICON });
     let cy = GetSystemMetrics(if big { SM_CYICON } else { SM_CYSMICON });
-    if let Ok(h) = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, cx, cy, LR_DEFAULTSIZE) {
+    if let Ok(h) = LoadImageW(hinst, PCWSTR(std::ptr::without_provenance::<u16>(1)), IMAGE_ICON, cx, cy, LR_DEFAULTSIZE) {
         if !h.is_invalid() {
             return HICON(h.0);
         }

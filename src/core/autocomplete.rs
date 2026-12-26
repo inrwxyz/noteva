@@ -95,7 +95,7 @@ pub fn detect_trigger(text: &str, caret_char: usize) -> Option<ActiveTrigger> {
     while pos >= 2 {
         if slice[pos - 2] == '[' && slice[pos - 1] == '[' {
             let query_chars = &slice[pos..];
-            if query_chars.iter().any(|&c| c == ']') {
+            if query_chars.contains(&']') {
                 break;
             }
             let is_img = pos >= 3 && slice[pos - 3] == '!';
@@ -117,15 +117,13 @@ pub fn detect_trigger(text: &str, caret_char: usize) -> Option<ActiveTrigger> {
     }
     let tok: String = slice[tok_start..].iter().collect();
     if let Some(q) = tok.strip_prefix('/') {
-        if tok_start == 0 || slice[tok_start - 1].is_whitespace() {
-            if !q.contains('/') {
-                return Some(ActiveTrigger {
-                    kind: TriggerKind::Slash,
-                    start_char: line_start + tok_start,
-                    end_char: end,
-                    query: q.to_string(),
-                });
-            }
+        if (tok_start == 0 || slice[tok_start - 1].is_whitespace()) && !q.contains('/') {
+            return Some(ActiveTrigger {
+                kind: TriggerKind::Slash,
+                start_char: line_start + tok_start,
+                end_char: end,
+                query: q.to_string(),
+            });
         }
     }
     if let Some(q) = tok.strip_prefix('#') {

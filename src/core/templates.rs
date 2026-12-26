@@ -87,12 +87,10 @@ pub fn ghost_suggestion(kind: NoteKind, text: &str, caret_byte: usize) -> Option
     }
 
     // Suggest the first heading in this kind's sequence that is not yet present in the note.
-    for heading in section_sequence(kind) {
-        if !text.contains(heading) {
-            return Some(heading);
-        }
-    }
-    None
+    section_sequence(kind)
+        .iter()
+        .find(|&heading| !text.contains(heading))
+        .copied()
 }
 
 /// Extracts clickable headings as `(line_idx, level, label)`.

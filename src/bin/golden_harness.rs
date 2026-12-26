@@ -36,22 +36,24 @@ const MAX_DIFF_RATIO: f64 = 0.0025;
 const CHANNEL_TOL: i32 = 6;
 
 fn build_state(vault_dir: PathBuf) -> AppState {
-    let mut cfg = AppConfig::default();
-    cfg.vault_dir = vault_dir.clone();
-    cfg.theme_name = "Graphite".to_string();
-    cfg.bg_style = BgStyle::Standard;
-    cfg.font_family = "Georgia".to_string();
-    cfg.editor_font_size = 14.5;
-    cfg.rounded_corners = true;
-    cfg.ui_scale = 1.0;
-    cfg.show_side_panel = true;
-    cfg.spellcheck_enabled = false;
-    cfg.flow_enabled = true;
-    cfg.flow_style = FlowFeedbackStyle::Nudges;
-    cfg.smtc_enabled = false;
-    cfg.buddy_enabled = true;
-    cfg.writing_buddy_enabled = true;
-    cfg.discord_rpc_enabled = false;
+    let cfg = AppConfig {
+        vault_dir: vault_dir.clone(),
+        theme_name: "Graphite".to_string(),
+        bg_style: BgStyle::Standard,
+        font_family: "Georgia".to_string(),
+        editor_font_size: 14.5,
+        rounded_corners: true,
+        ui_scale: 1.0,
+        show_side_panel: true,
+        spellcheck_enabled: false,
+        flow_enabled: true,
+        flow_style: FlowFeedbackStyle::Nudges,
+        smtc_enabled: false,
+        buddy_enabled: true,
+        writing_buddy_enabled: true,
+        discord_rpc_enabled: false,
+        ..AppConfig::default()
+    };
 
     let vault = Vault::open(vault_dir);
     let theme = get_theme(&cfg.theme_name);

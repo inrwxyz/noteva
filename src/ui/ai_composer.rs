@@ -176,68 +176,13 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
         } else {
             "Writing output…"
         };
-        d2d.draw_ui_text(
-            stage,
-            body_r.x + 24.0,
-            body_r.y,
-            240.0,
-            hdr_h,
-            11.2,
-            t.text_bright,
-            true,
-            TextAlign::Left,
-            true,
-        );
-        d2d.draw_ui_text(
-            &format!("{elapsed_s:.1}s · {} · {}", st.cfg.local_ai_model, st.cfg.local_ai_think.label()),
-            body_r.x + 200.0,
-            body_r.y,
-            (body_r.w - 200.0).max(80.0),
-            hdr_h,
-            10.2,
-            t.text_dim,
-            false,
-            TextAlign::Right,
-            true,
-        );
+        d2d.draw_ui_text(stage, Rect::new(body_r.x + 24.0, body_r.y, 240.0, hdr_h), 11.2, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
+        d2d.draw_ui_text(&format!("{elapsed_s:.1}s · {} · {}", st.cfg.local_ai_model, st.cfg.local_ai_think.label()), Rect::new(body_r.x + 200.0, body_r.y, (body_r.w - 200.0).max(80.0), hdr_h), 10.2, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
     } else if !st.ai.error_msg.is_empty() {
-        d2d.draw_ui_text(
-            &format!("Local AI error: {}", st.ai.error_msg),
-            body_r.x,
-            body_r.y,
-            body_r.w,
-            hdr_h,
-            11.2,
-            Rgba::rgb(232, 108, 108),
-            true,
-            TextAlign::Left,
-            true,
-        );
+        d2d.draw_ui_text(&format!("Local AI error: {}", st.ai.error_msg), Rect::new(body_r.x, body_r.y, body_r.w, hdr_h), 11.2, Rgba::rgb(232, 108, 108), crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
     } else {
-        d2d.draw_ui_text(
-            &st.ai.last_meta,
-            body_r.x,
-            body_r.y,
-            body_r.w * 0.65,
-            hdr_h,
-            10.6,
-            t.text_muted,
-            false,
-            TextAlign::Left,
-            true,
-        );
-        d2d.draw_ui_text(
-            "Original hidden & safe",
-            body_r.x + body_r.w * 0.6,
-            body_r.y,
-            body_r.w * 0.4,
-            hdr_h,
-            10.4,
-            t.inline_color("green"),
-            false,
-            TextAlign::Right,
-            true,
-        );
+        d2d.draw_ui_text(&st.ai.last_meta, Rect::new(body_r.x, body_r.y, body_r.w * 0.65, hdr_h), 10.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
+        d2d.draw_ui_text("Original hidden & safe", Rect::new(body_r.x + body_r.w * 0.6, body_r.y, body_r.w * 0.4, hdr_h), 10.4, t.inline_color("green"), crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
     }
 
     d2d.draw_line(body_r.x, body_r.y + hdr_h + 2.0, body_r.x + body_r.w, body_r.y + hdr_h + 2.0, t.divider, 1.0);
@@ -263,7 +208,7 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
             format!("{arrow} Thinking: {preview_snip}")
         };
         d2d.fill_rounded(tr_r.x, tr_r.y, tr_r.w, tr_r.h, 6.0, t.control_bg.with_alpha(0.62));
-        d2d.draw_ui_text(&lbl, tr_r.x + 10.0, tr_r.y, tr_r.w - 20.0, tr_r.h, 10.0, t.text_dim, false, TextAlign::Left, true);
+        d2d.draw_ui_text(&lbl, Rect::new(tr_r.x + 10.0, tr_r.y, tr_r.w - 20.0, tr_r.h), 10.0, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         st.push_hit(tr_r, HitAction::AiToggleTrace);
         content_y += 28.0;
         if st.ai.show_trace {
@@ -278,8 +223,8 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
                 .unwrap_or(52.0);
             let tr_box = Rect::new(body_r.x, content_y, body_r.w, measured_h);
             d2d.fill_rounded(tr_box.x, tr_box.y, tr_box.w, tr_box.h, 6.0, t.code_bg());
-            d2d.stroke_rounded(tr_box.x, tr_box.y, tr_box.w, tr_box.h, 6.0, t.divider, 1.0);
-            d2d.draw_ui_text(&st.ai.thinking_text, tr_box.x + 10.0, tr_box.y + 7.0, tr_box.w - 20.0, tr_box.h - 14.0, 9.8, t.text_dim, false, TextAlign::Left, false);
+            d2d.stroke_rounded(Rect::new(tr_box.x, tr_box.y, tr_box.w, tr_box.h), 6.0, t.divider, 1.0);
+            d2d.draw_ui_text(&st.ai.thinking_text, Rect::new(tr_box.x + 10.0, tr_box.y + 7.0, tr_box.w - 20.0, tr_box.h - 14.0), 9.8, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, false));
             content_y += measured_h + 8.0;
         }
     }
@@ -315,22 +260,22 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
     if can_apply {
         let rep_r = Rect::new(bx, fy, 102.0, 26.0);
         d2d.fill_rounded(rep_r.x, rep_r.y, rep_r.w, rep_r.h, 8.0, accent);
-        d2d.draw_ui_text("Replace Note", rep_r.x, rep_r.y, rep_r.w, rep_r.h, 10.6, t.main_bg, true, TextAlign::Center, true);
+        d2d.draw_ui_text("Replace Note", Rect::new(rep_r.x, rep_r.y, rep_r.w, rep_r.h), 10.6, t.main_bg, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
         st.push_hit(rep_r, HitAction::AiApplyReplace);
         st.push_tip(rep_r, "Replace editor text (Ctrl+Z Undo-safe)");
         bx += rep_r.w + 6.0;
 
         let ins_r = Rect::new(bx, fy, 92.0, 26.0);
         d2d.fill_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 8.0, t.control_active);
-        d2d.stroke_rounded(ins_r.x, ins_r.y, ins_r.w, ins_r.h, 8.0, t.border_focus, 1.0);
-        d2d.draw_ui_text("Insert Below", ins_r.x, ins_r.y, ins_r.w, ins_r.h, 10.6, t.text_bright, false, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(ins_r.x, ins_r.y, ins_r.w, ins_r.h), 8.0, t.border_focus, 1.0);
+        d2d.draw_ui_text("Insert Below", Rect::new(ins_r.x, ins_r.y, ins_r.w, ins_r.h), 10.6, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(ins_r, HitAction::AiApplyInsert);
         bx += ins_r.w + 6.0;
 
         let cpy_r = Rect::new(bx, fy, 56.0, 26.0);
         d2d.fill_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 8.0, t.control_bg);
-        d2d.stroke_rounded(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 8.0, t.divider, 1.0);
-        d2d.draw_ui_text("Copy", cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h, 10.6, t.text_muted, false, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h), 8.0, t.divider, 1.0);
+        d2d.draw_ui_text("Copy", Rect::new(cpy_r.x, cpy_r.y, cpy_r.w, cpy_r.h), 10.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(cpy_r, HitAction::AiCopyResult);
     }
 
@@ -338,8 +283,8 @@ pub fn draw_result_layer(d2d: &mut D2d, st: &mut AppState, body_r: Rect) {
     let keep_w = if st.ai.running { 68.0 } else { 96.0 };
     let kr = Rect::new(body_r.x + body_r.w - keep_w, fy, keep_w, 26.0);
     d2d.fill_rounded(kr.x, kr.y, kr.w, kr.h, 8.0, if st.is_hovered(kr) { t.control_active } else { t.control_bg });
-    d2d.stroke_rounded(kr.x, kr.y, kr.w, kr.h, 8.0, t.divider, 1.0);
-    d2d.draw_ui_text(keep_lbl, kr.x, kr.y, kr.w, kr.h, 10.4, t.text_muted, false, TextAlign::Center, true);
+    d2d.stroke_rounded(Rect::new(kr.x, kr.y, kr.w, kr.h), 8.0, t.divider, 1.0);
+    d2d.draw_ui_text(keep_lbl, Rect::new(kr.x, kr.y, kr.w, kr.h), 10.4, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
     st.push_hit(kr, if st.ai.running { HitAction::AiStop } else { HitAction::AiDiscard });
 }
 
@@ -371,13 +316,13 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
                 let pill_r = Rect::new(cx + 2.0, cy - 30.0, pill_w, 24.0);
                 let phase = el_ms / 150.0;
                 d2d.fill_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.side_bg.with_alpha(0.96 * fade));
-                d2d.stroke_rounded(pill_r.x, pill_r.y, pill_r.w, pill_r.h, 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
+                d2d.stroke_rounded(Rect::new(pill_r.x, pill_r.y, pill_r.w, pill_r.h), 12.0, t.settings_accent.with_alpha(0.45 * fade), 1.0);
                 let ocx = pill_r.x + 15.0;
                 let ocy = pill_r.y + 12.0;
                 let deg = (el_ms * 0.38) % 360.0;
                 let pulse = 0.55 + 0.45 * (phase * 1.1).sin();
                 d2d.stroke_circle(ocx, ocy, 6.2, t.settings_accent.with_alpha(0.22 * fade), 1.0);
-                d2d.stroke_arc(ocx, ocy, 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
+                d2d.stroke_arc((ocx, ocy), 6.2, deg, 125.0, t.settings_accent.with_alpha(0.95 * fade), 1.6);
                 d2d.fill_circle(ocx, ocy, 1.6 + pulse * 0.9, t.text_bright.with_alpha(0.90 * fade));
                 let dots = match ((el_ms / 240.0) as usize) % 4 {
                     0 => "",
@@ -385,24 +330,13 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
                     2 => "..",
                     _ => "...",
                 };
-                d2d.draw_ui_text(
-                    &format!("Thinking{dots}"),
-                    pill_r.x + 28.0,
-                    pill_r.y,
-                    pill_w - 36.0,
-                    24.0,
-                    10.6,
-                    t.text_bright.with_alpha(0.92 * fade),
-                    true,
-                    TextAlign::Left,
-                    true,
-                );
+                d2d.draw_ui_text(&format!("Thinking{dots}"), Rect::new(pill_r.x + 28.0, pill_r.y, pill_w - 36.0, 24.0), 10.6, t.text_bright.with_alpha(0.92 * fade), crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
             }
         }
     }
 
     d2d.fill_rounded(shell.x, shell.y, shell.w, shell.h, 12.0, t.card_bg().with_alpha(0.97));
-    d2d.stroke_rounded(shell.x, shell.y, shell.w, shell.h, 12.0, t.border_focus.with_alpha(0.75), 1.0);
+    d2d.stroke_rounded(Rect::new(shell.x, shell.y, shell.w, shell.h), 12.0, t.border_focus.with_alpha(0.75), 1.0);
 
     let mut input_y = shell.y + 8.0;
     if ai_mode {
@@ -416,8 +350,8 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
         let act_r = Rect::new(lx, ry, act_w, bh);
         let a_open = st.ai.popup == AiPopup::Action;
         d2d.fill_rounded(act_r.x, act_r.y, act_r.w, act_r.h, 8.0, if a_open || st.is_hovered(act_r) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(act_r.x, act_r.y, act_r.w, act_r.h, 8.0, if a_open { t.settings_accent } else { t.divider }, 1.0);
-        d2d.draw_ui_text(act_lbl, act_r.x + 8.0, act_r.y, act_r.w - 22.0, bh, 10.4, t.text_bright, true, TextAlign::Left, true);
+        d2d.stroke_rounded(Rect::new(act_r.x, act_r.y, act_r.w, act_r.h), 8.0, if a_open { t.settings_accent } else { t.divider }, 1.0);
+        d2d.draw_ui_text(act_lbl, Rect::new(act_r.x + 8.0, act_r.y, act_r.w - 22.0, bh), 10.4, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         draw_up_chevron(d2d, act_r.x + act_r.w - 10.0, act_r.y + bh * 0.5, t.text_muted);
         st.push_hit(act_r, HitAction::AiTogglePopup(AiPopup::Action));
         if a_open {
@@ -432,8 +366,8 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
             let lr = Rect::new(lx, ry, lw, bh);
             let l_open = st.ai.popup == AiPopup::TargetLang;
             d2d.fill_rounded(lr.x, lr.y, lr.w, lr.h, 8.0, if l_open || st.is_hovered(lr) { t.control_active } else { t.control_bg });
-            d2d.stroke_rounded(lr.x, lr.y, lr.w, lr.h, 8.0, if l_open { t.settings_accent } else { t.divider }, 1.0);
-            d2d.draw_ui_text(&l_lbl, lr.x + 8.0, lr.y, lr.w - 22.0, bh, 10.0, t.text_bright, false, TextAlign::Left, true);
+            d2d.stroke_rounded(Rect::new(lr.x, lr.y, lr.w, lr.h), 8.0, if l_open { t.settings_accent } else { t.divider }, 1.0);
+            d2d.draw_ui_text(&l_lbl, Rect::new(lr.x + 8.0, lr.y, lr.w - 22.0, bh), 10.0, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
             draw_up_chevron(d2d, lr.x + lr.w - 10.0, lr.y + bh * 0.5, t.text_muted);
             st.push_hit(lr, HitAction::AiTogglePopup(AiPopup::TargetLang));
             if l_open {
@@ -446,7 +380,7 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
         let tw = 132.0;
         let th_box = Rect::new(rx - tw, ry, tw, bh);
         d2d.fill_rounded(th_box.x, th_box.y, th_box.w, th_box.h, 8.0, t.code_bg());
-        d2d.stroke_rounded(th_box.x, th_box.y, th_box.w, th_box.h, 8.0, t.divider, 1.0);
+        d2d.stroke_rounded(Rect::new(th_box.x, th_box.y, th_box.w, th_box.h), 8.0, t.divider, 1.0);
         let seg_w = (tw - 4.0) / 3.0;
         for (i, lvl) in [AiThinkLevel::Fast, AiThinkLevel::Think, AiThinkLevel::Deep].into_iter().enumerate() {
             let sr = Rect::new(th_box.x + 2.0 + i as f32 * seg_w, th_box.y + 2.0, seg_w, bh - 4.0);
@@ -454,7 +388,7 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
             if active {
                 d2d.fill_rounded(sr.x, sr.y, sr.w, sr.h, 6.0, t.control_active);
             }
-            d2d.draw_ui_text(lvl.label(), sr.x, sr.y, sr.w, sr.h, 9.6, if active { t.text_bright } else { t.text_dim }, active, TextAlign::Center, true);
+            d2d.draw_ui_text(lvl.label(), Rect::new(sr.x, sr.y, sr.w, sr.h), 9.6, if active { t.text_bright } else { t.text_dim }, crate::ui::d2d::TextStyle::new(active, TextAlign::Center, true));
             st.push_hit(sr, HitAction::AiSetThink(lvl));
         }
         rx = th_box.x - 6.0;
@@ -468,8 +402,8 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
         let mr = Rect::new((rx - mw).max(lx + 8.0), ry, mw.min((rx - lx - 8.0).max(54.0)), bh);
         let m_open = st.ai.popup == AiPopup::Model;
         d2d.fill_rounded(mr.x, mr.y, mr.w, mr.h, 8.0, if m_open || st.is_hovered(mr) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(mr.x, mr.y, mr.w, mr.h, 8.0, if m_open { t.settings_accent } else { t.divider }, 1.0);
-        d2d.draw_ui_text(cur_model, mr.x + 8.0, mr.y, mr.w - 22.0, bh, 9.8, t.text_bright, false, TextAlign::Left, true);
+        d2d.stroke_rounded(Rect::new(mr.x, mr.y, mr.w, mr.h), 8.0, if m_open { t.settings_accent } else { t.divider }, 1.0);
+        d2d.draw_ui_text(cur_model, Rect::new(mr.x + 8.0, mr.y, mr.w - 22.0, bh), 9.8, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         draw_up_chevron(d2d, mr.x + mr.w - 10.0, mr.y + bh * 0.5, t.text_muted);
         st.push_hit(mr, HitAction::AiTogglePopup(AiPopup::Model));
         if m_open {
@@ -489,7 +423,7 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
         st.input_focus == InputFocus::FlowChat
     };
     d2d.fill_rounded(in_r.x, in_r.y, in_r.w, in_r.h, 9.0, t.code_bg());
-    d2d.stroke_rounded(in_r.x, in_r.y, in_r.w, in_r.h, 9.0, if focused { t.border_focus } else { t.divider }, 1.0);
+    d2d.stroke_rounded(Rect::new(in_r.x, in_r.y, in_r.w, in_r.h), 9.0, if focused { t.border_focus } else { t.divider }, 1.0);
     if ai_mode {
         st.ai.prompt_rect = in_r;
         st.push_hit(Rect::new(in_r.x, in_r.y, in_r.w - btn_sz - 10.0, in_r.h), HitAction::FocusAiPrompt);
@@ -504,24 +438,13 @@ pub fn draw_composer(d2d: &mut D2d, st: &mut AppState, area: Rect, ai_mode: bool
     } else {
         "Write a thought — press Enter to append cleanly…"
     };
-    let caret = if focused && (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
+    let caret = if focused && (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) { "|" } else { "" };
     let disp = if draft.is_empty() {
         format!("{caret}{placeholder}")
     } else {
         format!("{draft}{caret}")
     };
-    d2d.draw_ui_text(
-        &disp,
-        in_r.x + 12.0,
-        in_r.y,
-        (in_r.w - btn_sz - 24.0).max(40.0),
-        in_r.h,
-        11.6,
-        if draft.is_empty() { t.text_dim } else { t.text_bright },
-        false,
-        TextAlign::Left,
-        true,
-    );
+    d2d.draw_ui_text(&disp, Rect::new(in_r.x + 12.0, in_r.y, (in_r.w - btn_sz - 24.0).max(40.0), in_r.h), 11.6, if draft.is_empty() { t.text_dim } else { t.text_bright }, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
 
     let send_r = Rect::new(in_r.x + in_r.w - btn_sz - 4.0, in_r.y + 4.0, btn_sz, btn_sz);
     let stop_mode = ai_mode && st.ai.running;
@@ -584,13 +507,13 @@ fn draw_upward_popup(d2d: &mut D2d, st: &mut AppState, area: Rect) {
     st.ai.popup_rect = pr;
 
     d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 10.0, t.top_bg);
-    d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 10.0, t.border_focus, 1.0);
+    d2d.stroke_rounded(Rect::new(pr.x, pr.y, pr.w, pr.h), 10.0, t.border_focus, 1.0);
     for (i, (lbl, active, act)) in items.into_iter().enumerate() {
         let rr = Rect::new(pr.x + 4.0, pr.y + 5.0 + i as f32 * row_h, pr.w - 8.0, row_h);
         if active || st.is_hovered(rr) {
             d2d.fill_rounded(rr.x, rr.y, rr.w, rr.h, 6.0, t.control_active);
         }
-        d2d.draw_ui_text(&lbl, rr.x + 10.0, rr.y, rr.w - 18.0, rr.h, 10.6, if active { t.settings_accent } else { t.text_bright }, active, TextAlign::Left, true);
+        d2d.draw_ui_text(&lbl, Rect::new(rr.x + 10.0, rr.y, rr.w - 18.0, rr.h), 10.6, if active { t.settings_accent } else { t.text_bright }, crate::ui::d2d::TextStyle::new(active, TextAlign::Left, true));
         st.push_hit(rr, act);
     }
 }

@@ -18,7 +18,7 @@ impl Rgba {
         }
     }
 
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+    pub const fn from_rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self {
             r: r as f32 / 255.0,
             g: g as f32 / 255.0,
@@ -51,7 +51,7 @@ pub fn extract_dominant_color(bgra: &[u8]) -> Rgba {
     let mut g_sum = 0.0_f32;
     let mut b_sum = 0.0_f32;
     let mut w_sum = 0.0_f32;
-    for px in bgra.chunks_exact(4) {
+    for px in bgra.as_chunks::<4>().0 {
         let b = px[0] as f32 / 255.0;
         let g = px[1] as f32 / 255.0;
         let r = px[2] as f32 / 255.0;
@@ -142,8 +142,8 @@ fn make_dark(
         text_muted: Rgba::rgb(148, 152, 160),
         text_dim: Rgba::rgb(98, 102, 110),
         playing_time: Rgba::rgb(time.0, time.1, time.2),
-        playing_row_bg: Rgba::rgba(255, 255, 255, 16),
-        hover_row_bg: Rgba::rgba(255, 255, 255, 9),
+        playing_row_bg: Rgba::from_rgba(255, 255, 255, 16),
+        hover_row_bg: Rgba::from_rgba(255, 255, 255, 9),
         control_bg: shift(main, 10),
         control_hover: shift(main, 23),
         control_active: shift(main, 30),
@@ -180,8 +180,8 @@ fn make_light(
         text_muted: Rgba::rgb(82, 86, 94),
         text_dim: Rgba::rgb(122, 126, 134),
         playing_time: Rgba::rgb(time.0, time.1, time.2),
-        playing_row_bg: Rgba::rgba(0, 0, 0, 18),
-        hover_row_bg: Rgba::rgba(0, 0, 0, 10),
+        playing_row_bg: Rgba::from_rgba(0, 0, 0, 18),
+        hover_row_bg: Rgba::from_rgba(0, 0, 0, 10),
         control_bg: shift(main, -14),
         control_hover: shift(main, -26),
         control_active: shift(main, -34),
@@ -239,8 +239,8 @@ pub fn get_theme(name: &str) -> Theme {
             text_muted: Rgba::rgb(150, 154, 166),
             text_dim: Rgba::rgb(96, 100, 112),
             playing_time: Rgba::rgb(176, 184, 198),
-            playing_row_bg: Rgba::rgba(220, 224, 235, 18),
-            hover_row_bg: Rgba::rgba(220, 224, 235, 10),
+            playing_row_bg: Rgba::from_rgba(220, 224, 235, 18),
+            hover_row_bg: Rgba::from_rgba(220, 224, 235, 10),
             control_bg: Rgba::rgb(25, 26, 32),
             control_hover: Rgba::rgb(36, 38, 46),
             control_active: Rgba::rgb(44, 46, 54),
@@ -264,8 +264,8 @@ pub fn get_theme(name: &str) -> Theme {
             text_muted: Rgba::rgb(150, 156, 168),
             text_dim: Rgba::rgb(100, 106, 118),
             playing_time: Rgba::rgb(184, 204, 146),
-            playing_row_bg: Rgba::rgba(196, 210, 235, 18),
-            hover_row_bg: Rgba::rgba(196, 210, 235, 10),
+            playing_row_bg: Rgba::from_rgba(196, 210, 235, 18),
+            hover_row_bg: Rgba::from_rgba(196, 210, 235, 10),
             control_bg: Rgba::rgb(31, 34, 41),
             control_hover: Rgba::rgb(42, 46, 55),
             control_active: Rgba::rgb(50, 55, 66),
@@ -291,8 +291,8 @@ pub fn get_theme(name: &str) -> Theme {
             text_muted: Rgba::rgb(146, 152, 164),
             text_dim: Rgba::rgb(96, 102, 114),
             playing_time: Rgba::rgb(166, 182, 204),
-            playing_row_bg: Rgba::rgba(196, 210, 235, 18),
-            hover_row_bg: Rgba::rgba(196, 210, 235, 10),
+            playing_row_bg: Rgba::from_rgba(196, 210, 235, 18),
+            hover_row_bg: Rgba::from_rgba(196, 210, 235, 10),
             control_bg: Rgba::rgb(26, 28, 34),
             control_hover: Rgba::rgb(38, 41, 49),
             control_active: Rgba::rgb(46, 50, 60),
@@ -305,7 +305,7 @@ pub fn get_theme(name: &str) -> Theme {
 impl Theme {
     pub fn code_bg(&self) -> Rgba {
         if self.is_light {
-            Rgba::rgba(18, 24, 36, 16)
+            Rgba::from_rgba(18, 24, 36, 16)
         } else if self.name == "Matte Metal" {
             Rgba::rgb(6, 6, 9)
         } else {
@@ -315,7 +315,7 @@ impl Theme {
 
     pub fn card_bg(&self) -> Rgba {
         if self.is_light {
-            Rgba::rgba(255, 255, 255, 185)
+            Rgba::from_rgba(255, 255, 255, 185)
         } else if self.name == "Matte Metal" {
             Rgba::rgb(19, 20, 26)
         } else {

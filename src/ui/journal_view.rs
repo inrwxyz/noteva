@@ -22,7 +22,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     } else {
         "Journal & Library".to_string()
     };
-    d2d.draw_text(&title, area.x + pad, y, (cw - 390.0).max(120.0), 28.0, 19.0, t.title_text, true, TextAlign::Left, true);
+    d2d.draw_text(&title, Rect::new(area.x + pad, y, (cw - 390.0).max(120.0), 28.0), 19.0, t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
 
     let mut rx = area.x + area.w - pad;
     if st.select_mode {
@@ -39,33 +39,14 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             2.0,
             if can_create { t.control_active } else { t.control_bg },
         );
-        d2d.stroke_rounded(
-            create_r.x,
-            create_r.y,
-            create_r.w,
-            create_r.h,
-            2.0,
-            if can_create { t.border_focus } else { t.divider },
-            1.0,
-        );
-        d2d.draw_ui_text(
-            "Create Book from Selected",
-            create_r.x,
-            create_r.y,
-            create_r.w,
-            create_r.h,
-            10.8,
-            if can_create { t.text_bright } else { t.text_dim },
-            can_create,
-            TextAlign::Center,
-            true,
-        );
+        d2d.stroke_rounded(Rect::new(create_r.x, create_r.y, create_r.w, create_r.h), 2.0, if can_create { t.border_focus } else { t.divider }, 1.0);
+        d2d.draw_ui_text("Create Book from Selected", Rect::new(create_r.x, create_r.y, create_r.w, create_r.h), 10.8, if can_create { t.text_bright } else { t.text_dim }, crate::ui::d2d::TextStyle::new(can_create, TextAlign::Center, true));
         if can_create {
             st.push_hit(create_r, HitAction::PromptCreateBookFromSelected);
         }
         d2d.fill_rounded(cancel_r.x, cancel_r.y, cancel_r.w, cancel_r.h, 2.0, t.control_bg);
-        d2d.stroke_rounded(cancel_r.x, cancel_r.y, cancel_r.w, cancel_r.h, 2.0, t.divider, 1.0);
-        d2d.draw_ui_text("Cancel", cancel_r.x, cancel_r.y, cancel_r.w, cancel_r.h, 11.0, t.text_muted, false, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(cancel_r.x, cancel_r.y, cancel_r.w, cancel_r.h), 2.0, t.divider, 1.0);
+        d2d.draw_ui_text("Cancel", Rect::new(cancel_r.x, cancel_r.y, cancel_r.w, cancel_r.h), 11.0, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(cancel_r, HitAction::ToggleSelectMode);
     } else {
         for (lbl, bw, act) in [
@@ -78,7 +59,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             let br = Rect::new(rx - bw, y, bw, 28.0);
             let hov = st.is_hovered(br);
             d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if hov { t.control_active } else { t.control_bg });
-            d2d.draw_ui_text(lbl, br.x, br.y, br.w, br.h, 11.0, t.text_bright, false, TextAlign::Center, true);
+            d2d.draw_ui_text(lbl, Rect::new(br.x, br.y, br.w, br.h), 11.0, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
             st.push_hit(br, act);
             rx -= bw + 7.0;
         }
@@ -110,13 +91,9 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             if st.select_mode {
                 draw_check_box(
                     d2d,
-                    rr.x + 8.0,
-                    rr.y + 11.5,
-                    15.0,
+                    Rect::new(rr.x + 8.0, rr.y + 11.5, 15.0, 15.0),
                     selected,
-                    t.settings_accent,
-                    t.border_focus,
-                    t.main_bg,
+                    (t.settings_accent, t.border_focus, t.main_bg),
                 );
             } else {
                 draw_kind_icon(d2d, n.kind, rr.x + 16.0, rr.y + 19.0, t.artist_text);
@@ -136,7 +113,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 d2d.draw_lock_icon(tx + 4.0, rr.y + 12.0, locked, if locked { t.title_text } else { t.artist_text });
                 tx += 14.0;
             }
-            d2d.draw_text(&n.title, tx, rr.y + 4.0, rr.w - 198.0, 17.0, 13.0, t.title_text, active || selected, TextAlign::Left, true);
+            d2d.draw_text(&n.title, Rect::new(tx, rr.y + 4.0, rr.w - 198.0, 17.0), 13.0, t.title_text, crate::ui::d2d::TextStyle::new(active || selected, TextAlign::Left, true));
             let sub = if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
                 format!("{kind_lbl} · {} · Encrypted", n.book_title)
             } else if n.done {
@@ -144,8 +121,8 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             } else {
                 format!("{kind_lbl} · {} · {} words", n.book_title, n.word_count)
             };
-            d2d.draw_ui_text(&sub, tx, rr.y + 21.0, rr.w - 198.0, 14.0, 10.5, t.artist_text, false, TextAlign::Left, true);
-            d2d.draw_ui_text(&n.date, rr.x + rr.w - 122.0, rr.y, 82.0, rr.h, 11.0, t.playing_time, false, TextAlign::Right, true);
+            d2d.draw_ui_text(&sub, Rect::new(tx, rr.y + 21.0, rr.w - 198.0, 14.0), 10.5, t.artist_text, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
+            d2d.draw_ui_text(&n.date, Rect::new(rr.x + rr.w - 122.0, rr.y, 82.0, rr.h), 11.0, t.playing_time, crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
 
             if st.select_mode {
                 st.push_hit(rr, HitAction::ToggleSelectDoc(n.path.clone()));

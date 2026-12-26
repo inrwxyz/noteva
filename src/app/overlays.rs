@@ -11,22 +11,22 @@ pub(crate) fn draw_ambient(d2d: &D2d, st: &AppState, w: f32, h: f32) -> bool {
         BgStyle::Standard => false,
         BgStyle::Horizon => {
             let a = if t.is_light { 0.08 } else { 0.11 };
-            d2d.fill_linear_gradient(0.0, TOP_BAR_H, w, bh, t.title_text.with_alpha(a), t.main_bg.with_alpha(0.0), false);
+            d2d.fill_linear_gradient(crate::ui::state::Rect::new(0.0, TOP_BAR_H, w, bh), t.title_text.with_alpha(a), t.main_bg.with_alpha(0.0), false);
             true
         }
         BgStyle::Glow => {
             let a = if t.is_light { 0.11 } else { 0.16 };
-            d2d.fill_radial_glow(w * 0.80, h * 0.24, w * 0.56, h * 0.56, t.title_text.with_alpha(a), 0.0, TOP_BAR_H, w, bh);
-            d2d.fill_radial_glow(w * 0.20, h * 0.80, w * 0.48, h * 0.48, t.artist_text.with_alpha(a * 0.72), 0.0, TOP_BAR_H, w, bh);
+            d2d.fill_radial_glow((w * 0.80, h * 0.24), (w * 0.56, h * 0.56), t.title_text.with_alpha(a), crate::ui::state::Rect::new(0.0, TOP_BAR_H, w, bh));
+            d2d.fill_radial_glow((w * 0.20, h * 0.80), (w * 0.48, h * 0.48), t.artist_text.with_alpha(a * 0.72), crate::ui::state::Rect::new(0.0, TOP_BAR_H, w, bh));
             true
         }
         BgStyle::Palette => {
             let slug = st.active_note_entry().map(|n| n.book_slug.as_str()).unwrap_or("");
             let a = if t.is_light { 0.12 } else { 0.18 };
             if let Some((_, pal)) = st.cover_ambient.get(slug) {
-                d2d.fill_radial_glow(w * 0.78, h * 0.28, w * 0.52, h * 0.52, pal.with_alpha(a), 0.0, TOP_BAR_H, w, bh);
+                d2d.fill_radial_glow((w * 0.78, h * 0.28), (w * 0.52, h * 0.52), pal.with_alpha(a), crate::ui::state::Rect::new(0.0, TOP_BAR_H, w, bh));
             } else {
-                d2d.fill_radial_glow(w * 0.78, h * 0.28, w * 0.52, h * 0.52, t.title_text.with_alpha(a * 0.8), 0.0, TOP_BAR_H, w, bh);
+                d2d.fill_radial_glow((w * 0.78, h * 0.28), (w * 0.52, h * 0.52), t.title_text.with_alpha(a * 0.8), crate::ui::state::Rect::new(0.0, TOP_BAR_H, w, bh));
             }
             true
         }
@@ -46,7 +46,7 @@ pub(crate) fn draw_bottom_bar(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) 
     } else {
         format!("Saved · {ext}")
     };
-    d2d.draw_ui_text(&save_lbl, 16.0, y, 126.0, BOTTOM_BAR_H, 10.5, t.text_muted, false, TextAlign::Left, true);
+    d2d.draw_ui_text(&save_lbl, crate::ui::state::Rect::new(16.0, y, 126.0, BOTTOM_BAR_H), 10.5, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
 
     let words = count_words(&st.editor_text);
     let read_m = (words / 200).max(1);
@@ -56,18 +56,7 @@ pub(crate) fn draw_bottom_bar(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) 
         _ if st.sync_dirty => " · Unsynced",
         _ => "",
     };
-    d2d.draw_ui_text(
-        &format!("{words}w · {read_m}m{sync_tag}   |   {}", st.cfg.theme_name),
-        w - 250.0,
-        y,
-        234.0,
-        BOTTOM_BAR_H,
-        10.5,
-        t.text_dim,
-        false,
-        TextAlign::Right,
-        true,
-    );
+    d2d.draw_ui_text(&format!("{words}w · {read_m}m{sync_tag}   |   {}", st.cfg.theme_name), crate::ui::state::Rect::new(w - 250.0, y, 234.0, BOTTOM_BAR_H), 10.5, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
 }
 
 pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
@@ -136,7 +125,7 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
         let mx = (w - mw) * 0.5;
         let my = (h - mh) * 0.5;
         d2d.fill_rounded(mx, my, mw, mh, 2.0, t.side_bg);
-        d2d.stroke_rounded(mx, my, mw, mh, 2.0, t.border_focus, 1.0);
+        d2d.stroke_rounded(crate::ui::state::Rect::new(mx, my, mw, mh), 2.0, t.border_focus, 1.0);
 
         let is_add_book = matches!(kind, ModalKind::AddDocToBook(_));
         let (title, hint) = match &kind {
@@ -146,13 +135,13 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             ModalKind::AddNoteToCanvas => ("Add Note to Canvas", "Pick a Markdown note to pin as a linked card on this canvas."),
             _ => ("", ""),
         };
-        d2d.draw_ui_text(title, mx + 20.0, my + 14.0, mw - 40.0, 22.0, 13.0, t.title_text, true, TextAlign::Left, true);
-        d2d.draw_ui_text(hint, mx + 20.0, my + 34.0, mw - 40.0, 18.0, 10.4, t.text_dim, false, TextAlign::Left, true);
+        d2d.draw_ui_text(title, crate::ui::state::Rect::new(mx + 20.0, my + 14.0, mw - 40.0, 22.0), 13.0, t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
+        d2d.draw_ui_text(hint, crate::ui::state::Rect::new(mx + 20.0, my + 34.0, mw - 40.0, 18.0), 10.4, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
 
         let ir = Rect::new(mx + 20.0, my + 58.0, mw - 40.0, 30.0);
         d2d.fill_rect(ir.x, ir.y, ir.w, ir.h, t.control_bg);
         d2d.stroke_rect(ir.x, ir.y, ir.w, ir.h, t.border_focus, 1.0);
-        let caret = if (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
+        let caret = if (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) { "|" } else { "" };
         let ph = if is_add_book && st.vault.books.is_empty() {
             "Enter new book title..."
         } else if is_add_book {
@@ -161,7 +150,7 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             "Filter..."
         };
         let disp = if st.modal_text.is_empty() { format!("{ph}{caret}") } else { format!("{}{caret}", st.modal_text) };
-        d2d.draw_ui_text(&disp, ir.x + 10.0, ir.y, ir.w - 20.0, ir.h, 11.8, if st.modal_text.is_empty() { t.text_dim } else { t.text_bright }, false, TextAlign::Left, true);
+        d2d.draw_ui_text(&disp, crate::ui::state::Rect::new(ir.x + 10.0, ir.y, ir.w - 20.0, ir.h), 11.8, if st.modal_text.is_empty() { t.text_dim } else { t.text_bright }, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
 
         let mut ry = my + 96.0;
         if rows.is_empty() {
@@ -170,32 +159,21 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             } else {
                 "No matching items."
             };
-            d2d.draw_ui_text(empty_msg, mx + 20.0, ry, mw - 40.0, 28.0, 10.8, t.text_dim, false, TextAlign::Center, true);
+            d2d.draw_ui_text(empty_msg, crate::ui::state::Rect::new(mx + 20.0, ry, mw - 40.0, 28.0), 10.8, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         } else {
             for (lbl, sub, act) in rows {
                 let rr = Rect::new(mx + 20.0, ry, mw - 40.0, 28.0);
                 let hov = st.is_hovered(rr);
                 d2d.fill_rounded(rr.x, rr.y, rr.w, rr.h, 2.0, if hov { t.control_active } else { t.control_bg.with_alpha(0.55) });
-                d2d.draw_ui_text(&lbl, rr.x + 10.0, rr.y, rr.w - 130.0, rr.h, 11.2, t.text_bright, hov, TextAlign::Left, true);
-                d2d.draw_ui_text(&sub, rr.x + rr.w - 118.0, rr.y, 108.0, rr.h, 10.0, t.text_dim, false, TextAlign::Right, true);
+                d2d.draw_ui_text(&lbl, crate::ui::state::Rect::new(rr.x + 10.0, rr.y, rr.w - 130.0, rr.h), 11.2, t.text_bright, crate::ui::d2d::TextStyle::new(hov, TextAlign::Left, true));
+                d2d.draw_ui_text(&sub, crate::ui::state::Rect::new(rr.x + rr.w - 118.0, rr.y, 108.0, rr.h), 10.0, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Right, true));
                 st.push_hit(rr, act);
                 ry += 30.0;
             }
         }
 
         if !st.modal_error.is_empty() {
-            d2d.draw_ui_text(
-                &st.modal_error,
-                mx + 20.0,
-                my + mh - 56.0,
-                mw - 40.0,
-                16.0,
-                10.4,
-                crate::ui::theme::Rgba::rgb(232, 108, 108),
-                false,
-                TextAlign::Left,
-                true,
-            );
+            d2d.draw_ui_text(&st.modal_error, crate::ui::state::Rect::new(mx + 20.0, my + mh - 56.0, mw - 40.0, 16.0), 10.4, crate::ui::theme::Rgba::rgb(232, 108, 108), crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         }
 
         let c_r = Rect::new(mx + mw - 102.0, my + mh - 34.0, 82.0, 24.0);
@@ -204,12 +182,12 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             let highlight = st.vault.books.is_empty() || !st.modal_text.trim().is_empty();
             let chov = st.is_hovered(create_r);
             d2d.fill_rounded(create_r.x, create_r.y, create_r.w, create_r.h, 2.0, if highlight || chov { t.control_active } else { t.control_bg });
-            d2d.stroke_rounded(create_r.x, create_r.y, create_r.w, create_r.h, 2.0, if highlight || chov { t.settings_accent } else { t.divider }, 1.0);
-            d2d.draw_ui_text("+ Create Book", create_r.x, create_r.y, create_r.w, create_r.h, 10.8, if highlight || chov { t.text_bright } else { t.text_muted }, highlight, TextAlign::Center, true);
+            d2d.stroke_rounded(crate::ui::state::Rect::new(create_r.x, create_r.y, create_r.w, create_r.h), 2.0, if highlight || chov { t.settings_accent } else { t.divider }, 1.0);
+            d2d.draw_ui_text("+ Create Book", crate::ui::state::Rect::new(create_r.x, create_r.y, create_r.w, create_r.h), 10.8, if highlight || chov { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(highlight, TextAlign::Center, true));
             st.push_hit(create_r, HitAction::ModalSubmit);
         }
         d2d.fill_rounded(c_r.x, c_r.y, c_r.w, c_r.h, 2.0, t.control_bg);
-        d2d.draw_ui_text("Close", c_r.x, c_r.y, c_r.w, c_r.h, 10.8, t.text_muted, false, TextAlign::Center, true);
+        d2d.draw_ui_text("Close", crate::ui::state::Rect::new(c_r.x, c_r.y, c_r.w, c_r.h), 10.8, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(c_r, HitAction::ModalCancel);
         return;
     }
@@ -251,13 +229,13 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
         ModalKind::NewCanvas => ("New Canvas", "Creates a named spatial board in canvases/.", false),
         _ => ("", "", false),
     };
-    d2d.draw_ui_text(title, mx + 20.0, my + 14.0, mw - 40.0, 22.0, 13.0, t.title_text, true, TextAlign::Left, true);
+    d2d.draw_ui_text(title, crate::ui::state::Rect::new(mx + 20.0, my + 14.0, mw - 40.0, 22.0), 13.0, t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
     let sub_lbl = if is_confirm {
         format!("\"{subtitle}\" will move to Recoverable Trash.")
     } else {
         subtitle.to_string()
     };
-    d2d.draw_ui_text(&sub_lbl, mx + 20.0, my + 36.0, mw - 40.0, 18.0, 10.6, t.text_dim, false, TextAlign::Left, true);
+    d2d.draw_ui_text(&sub_lbl, crate::ui::state::Rect::new(mx + 20.0, my + 36.0, mw - 40.0, 18.0), 10.6, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
 
     if !is_confirm {
         let ir = Rect::new(mx + 20.0, my + 62.0, mw - 40.0, 32.0);
@@ -269,8 +247,8 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
         } else {
             st.modal_text.clone()
         };
-        let caret = if (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
-        d2d.draw_ui_text(&format!("{shown}{caret}"), ir.x + 10.0, ir.y, text_w, ir.h, 12.2, t.text_bright, false, TextAlign::Left, true);
+        let caret = if (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) { "|" } else { "" };
+        d2d.draw_ui_text(&format!("{shown}{caret}"), crate::ui::state::Rect::new(ir.x + 10.0, ir.y, text_w, ir.h), 12.2, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         if is_secret {
             let eye_r = Rect::new(ir.x + ir.w - 30.0, ir.y + 1.0, 28.0, ir.h - 2.0);
             if st.is_hovered(eye_r) {
@@ -286,18 +264,7 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
             st.push_tip(eye_r, if st.show_modal_pass { "Hide password" } else { "Show password" });
         }
         if !st.modal_error.is_empty() {
-            d2d.draw_ui_text(
-                &st.modal_error,
-                mx + 20.0,
-                ir.y + ir.h + 6.0,
-                mw - 40.0,
-                18.0,
-                10.6,
-                crate::ui::theme::Rgba::rgb(232, 108, 108),
-                false,
-                TextAlign::Left,
-                true,
-            );
+            d2d.draw_ui_text(&st.modal_error, crate::ui::state::Rect::new(mx + 20.0, ir.y + ir.h + 6.0, mw - 40.0, 18.0), 10.6, crate::ui::theme::Rgba::rgb(232, 108, 108), crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         }
     }
 
@@ -305,8 +272,8 @@ pub(crate) fn draw_modal(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32) {
     let o_r = Rect::new(mx + mw - 100.0, my + mh - 40.0, 80.0, 26.0);
     d2d.fill_rounded(c_r.x, c_r.y, c_r.w, c_r.h, 2.0, t.control_bg);
     d2d.fill_rounded(o_r.x, o_r.y, o_r.w, o_r.h, 2.0, t.control_active);
-    d2d.draw_ui_text("Cancel", c_r.x, c_r.y, c_r.w, c_r.h, 11.2, t.text_muted, false, TextAlign::Center, true);
-    d2d.draw_ui_text(if is_confirm { "Delete" } else { "Confirm" }, o_r.x, o_r.y, o_r.w, o_r.h, 11.2, t.text_bright, true, TextAlign::Center, true);
+    d2d.draw_ui_text("Cancel", crate::ui::state::Rect::new(c_r.x, c_r.y, c_r.w, c_r.h), 11.2, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
+    d2d.draw_ui_text(if is_confirm { "Delete" } else { "Confirm" }, crate::ui::state::Rect::new(o_r.x, o_r.y, o_r.w, o_r.h), 11.2, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
     st.push_hit(c_r, HitAction::ModalCancel);
     st.push_hit(o_r, HitAction::ModalSubmit);
 }
@@ -316,8 +283,8 @@ pub(crate) fn draw_lock_screen(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32)
     d2d.fill_rect(0.0, TOP_BAR_H, w, h - TOP_BAR_H, t.main_bg);
     let cx = w * 0.5;
     let cy = h * 0.48;
-    d2d.draw_text("Noteva Locked", cx - 140.0, cy - 66.0, 280.0, 30.0, 20.0, t.title_text, true, TextAlign::Center, true);
-    d2d.draw_ui_text("Enter your passphrase to continue", cx - 160.0, cy - 34.0, 320.0, 20.0, 11.5, t.text_muted, false, TextAlign::Center, true);
+    d2d.draw_text("Noteva Locked", crate::ui::state::Rect::new(cx - 140.0, cy - 66.0, 280.0, 30.0), 20.0, t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+    d2d.draw_ui_text("Enter your passphrase to continue", crate::ui::state::Rect::new(cx - 160.0, cy - 34.0, 320.0, 20.0), 11.5, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
 
     let ir = Rect::new(cx - 140.0, cy - 2.0, 280.0, 32.0);
     d2d.fill_rect(ir.x, ir.y, ir.w, ir.h, t.control_bg);
@@ -327,8 +294,8 @@ pub(crate) fn draw_lock_screen(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32)
     } else {
         "•".repeat(st.lock_input.chars().count())
     };
-    let caret = if !st.auth_checking && (st.caret_blink_at.elapsed().as_millis() / 530) % 2 == 0 { "|" } else { "" };
-    d2d.draw_ui_text(&format!("{shown}{caret}"), ir.x + 10.0, ir.y, ir.w - 46.0, ir.h, 12.5, t.text_bright, false, TextAlign::Left, true);
+    let caret = if !st.auth_checking && (st.caret_blink_at.elapsed().as_millis() / 530).is_multiple_of(2) { "|" } else { "" };
+    d2d.draw_ui_text(&format!("{shown}{caret}"), crate::ui::state::Rect::new(ir.x + 10.0, ir.y, ir.w - 46.0, ir.h), 12.5, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
 
     let eye_r = Rect::new(ir.x + ir.w - 30.0, ir.y + 1.0, 28.0, ir.h - 2.0);
     if st.is_hovered(eye_r) {
@@ -344,34 +311,12 @@ pub(crate) fn draw_lock_screen(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32)
 
     let ur = Rect::new(cx - 58.0, cy + 42.0, 116.0, 28.0);
     d2d.fill_rounded(ur.x, ur.y, ur.w, ur.h, 2.0, if st.auth_checking { t.control_bg } else { t.control_active });
-    d2d.draw_ui_text(
-        if st.auth_checking { "Checking..." } else { "Unlock" },
-        ur.x,
-        ur.y,
-        ur.w,
-        ur.h,
-        12.0,
-        if st.auth_checking { t.text_muted } else { t.text_bright },
-        true,
-        TextAlign::Center,
-        true,
-    );
+    d2d.draw_ui_text(if st.auth_checking { "Checking..." } else { "Unlock" }, crate::ui::state::Rect::new(ur.x, ur.y, ur.w, ur.h), 12.0, if st.auth_checking { t.text_muted } else { t.text_bright }, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
     if !st.auth_checking {
         st.push_hit(ur, HitAction::UnlockSubmit);
     }
     if !st.lock_error.is_empty() {
-        d2d.draw_ui_text(
-            &st.lock_error,
-            cx - 160.0,
-            cy + 80.0,
-            320.0,
-            20.0,
-            11.0,
-            crate::ui::theme::Rgba::rgb(232, 108, 108),
-            false,
-            TextAlign::Center,
-            true,
-        );
+        d2d.draw_ui_text(&st.lock_error, crate::ui::state::Rect::new(cx - 160.0, cy + 80.0, 320.0, 20.0), 11.0, crate::ui::theme::Rgba::rgb(232, 108, 108), crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
     }
 }
 
@@ -512,7 +457,7 @@ pub(crate) fn draw_context_menu(d2d: &mut D2d, st: &mut AppState, w: f32, h: f32
             d2d.fill_rect(rr.x, rr.y, rr.w, rr.h, t.control_active);
         }
         let col = if lbl.starts_with("Delete") { t.artist_text } else if lbl.starts_with("Fix →") { t.title_text } else { t.text_bright };
-        d2d.draw_ui_text(&lbl, rr.x + 8.0, rr.y, rr.w - 16.0, rr.h, 11.0, col, false, TextAlign::Left, true);
+        d2d.draw_ui_text(&lbl, crate::ui::state::Rect::new(rr.x + 8.0, rr.y, rr.w - 16.0, rr.h), 11.0, col, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         st.push_hit(rr, act);
     }
 }
@@ -575,7 +520,7 @@ pub fn render_ui_to_d2d(d2d: &mut D2d, st: &mut AppState, win_w: f32, win_h: f32
             let ty = h - BOTTOM_BAR_H - 38.0;
             d2d.fill_rect(tx, ty, tw, 26.0, t.top_bg.with_alpha(0.95));
             d2d.stroke_rect(tx, ty, tw, 26.0, t.border_focus, 1.0);
-            d2d.draw_ui_text(&msg, tx + 8.0, ty, tw - 16.0, 26.0, 11.0, t.text_bright, false, TextAlign::Center, true);
+            d2d.draw_ui_text(&msg, crate::ui::state::Rect::new(tx + 8.0, ty, tw - 16.0, 26.0), 11.0, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         } else {
             st.toast = None;
         }
@@ -590,7 +535,7 @@ pub fn render_ui_to_d2d(d2d: &mut D2d, st: &mut AppState, win_w: f32, win_h: f32
                 let t = st.theme.clone();
                 d2d.fill_rect(tx, ty, tw, 21.0, t.top_bg.with_alpha(0.96));
                 d2d.stroke_rect(tx, ty, tw, 21.0, t.border_focus, 1.0);
-                d2d.draw_ui_text(&tip, tx + 6.0, ty, tw - 12.0, 21.0, 10.5, t.text_bright, false, TextAlign::Center, true);
+                d2d.draw_ui_text(&tip, crate::ui::state::Rect::new(tx + 6.0, ty, tw - 12.0, 21.0), 10.5, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
             }
         }
     }

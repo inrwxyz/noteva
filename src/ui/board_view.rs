@@ -306,7 +306,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         BoardMode::Graph => "Connectors Graph",
         BoardMode::Canvas => "Canvas",
     };
-    d2d.draw_text(hdr_title, area.x + pad, ty, 220.0, 26.0, 16.0, t.title_text, true, TextAlign::Left, true);
+    d2d.draw_text(hdr_title, Rect::new(area.x + pad, ty, 220.0, 26.0), 16.0, t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
 
     let mut rx = area.x + area.w - pad;
     let cv_r = Rect::new(rx - 64.0, ty + 2.0, 64.0, 24.0);
@@ -317,11 +317,11 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     rx -= 92.0;
 
     d2d.fill_rounded(wb_r.x, wb_r.y, wb_r.w, wb_r.h, 2.0, if wb_act { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Whiteboard", wb_r.x, wb_r.y, wb_r.w, wb_r.h, 11.0, if wb_act { t.text_bright } else { t.text_muted }, wb_act, TextAlign::Center, true);
+    d2d.draw_ui_text("Whiteboard", Rect::new(wb_r.x, wb_r.y, wb_r.w, wb_r.h), 11.0, if wb_act { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(wb_act, TextAlign::Center, true));
     d2d.fill_rounded(graph_r.x, graph_r.y, graph_r.w, graph_r.h, 2.0, if graph_act { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Graph", graph_r.x, graph_r.y, graph_r.w, graph_r.h, 11.0, if graph_act { t.text_bright } else { t.text_muted }, graph_act, TextAlign::Center, true);
+    d2d.draw_ui_text("Graph", Rect::new(graph_r.x, graph_r.y, graph_r.w, graph_r.h), 11.0, if graph_act { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(graph_act, TextAlign::Center, true));
     d2d.fill_rounded(cv_r.x, cv_r.y, cv_r.w, cv_r.h, 2.0, if canvas_act { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Canvas", cv_r.x, cv_r.y, cv_r.w, cv_r.h, 11.0, if canvas_act { t.text_bright } else { t.text_muted }, canvas_act, TextAlign::Center, true);
+    d2d.draw_ui_text("Canvas", Rect::new(cv_r.x, cv_r.y, cv_r.w, cv_r.h), 11.0, if canvas_act { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(canvas_act, TextAlign::Center, true));
     st.push_hit(wb_r, HitAction::SetBoardMode(BoardMode::Whiteboard));
     st.push_hit(graph_r, HitAction::SetBoardMode(BoardMode::Graph));
     st.push_hit(cv_r, HitAction::SetBoardMode(BoardMode::Canvas));
@@ -345,11 +345,11 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             let act = st.board_tool == tool;
             d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if act { t.control_active } else { t.control_bg });
             if act {
-                d2d.stroke_rounded(r.x, r.y, r.w, r.h, 2.0, t.border_focus, 1.0);
+                d2d.stroke_rounded(Rect::new(r.x, r.y, r.w, r.h), 2.0, t.border_focus, 1.0);
             }
             let ic = if act { t.title_text } else { t.text_muted };
             draw_tool_icon(d2d, tool, r.x + 12.0, r.y + 12.0, ic);
-            d2d.draw_ui_text(lbl, r.x + 21.0, r.y, r.w - 25.0, r.h, 10.6, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Left, true);
+            d2d.draw_ui_text(lbl, Rect::new(r.x + 21.0, r.y, r.w - 25.0, r.h), 10.6, if act { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(act, TextAlign::Left, true));
             st.push_hit(r, HitAction::SetBoardTool(tool));
             lx += w + 5.0;
         }
@@ -385,18 +385,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             (clr_r, "Clear", HitAction::ClearBoard, can_clear),
         ] {
             d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if enabled && st.is_hovered(r) { t.control_active } else { t.control_bg });
-            d2d.draw_ui_text(
-                lbl,
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                10.6,
-                if enabled { t.text_bright } else { t.text_dim.with_alpha(0.5) },
-                false,
-                TextAlign::Center,
-                true,
-            );
+            d2d.draw_ui_text(lbl, Rect::new(r.x, r.y, r.w, r.h), 10.6, if enabled { t.text_bright } else { t.text_dim.with_alpha(0.5) }, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
             if enabled {
                 st.push_hit(r, act);
             }
@@ -416,14 +405,14 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         let is_bk = st.graph_scope == GraphScope::CurrentBook;
         let is_all = st.graph_scope == GraphScope::AllVault;
         d2d.fill_rounded(flt_r.x, flt_r.y, flt_r.w, flt_r.h, 2.0, if st.graph_filters_open { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(flt_r.x, flt_r.y, flt_r.w, flt_r.h, 2.0, if st.graph_filters_open { t.border_focus } else { t.divider }, 1.0);
-        d2d.draw_ui_text("Filters", flt_r.x, flt_r.y, flt_r.w, flt_r.h, 10.4, if st.graph_filters_open { t.settings_accent } else { t.text_muted }, st.graph_filters_open, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(flt_r.x, flt_r.y, flt_r.w, flt_r.h), 2.0, if st.graph_filters_open { t.border_focus } else { t.divider }, 1.0);
+        d2d.draw_ui_text("Filters", Rect::new(flt_r.x, flt_r.y, flt_r.w, flt_r.h), 10.4, if st.graph_filters_open { t.settings_accent } else { t.text_muted }, crate::ui::d2d::TextStyle::new(st.graph_filters_open, TextAlign::Center, true));
         d2d.fill_rounded(loc_r.x, loc_r.y, loc_r.w, loc_r.h, 2.0, if is_loc { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text("Local", loc_r.x, loc_r.y, loc_r.w, loc_r.h, 10.4, if is_loc { t.text_bright } else { t.text_muted }, is_loc, TextAlign::Center, true);
+        d2d.draw_ui_text("Local", Rect::new(loc_r.x, loc_r.y, loc_r.w, loc_r.h), 10.4, if is_loc { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(is_loc, TextAlign::Center, true));
         d2d.fill_rounded(bk_r.x, bk_r.y, bk_r.w, bk_r.h, 2.0, if is_bk { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text("Book", bk_r.x, bk_r.y, bk_r.w, bk_r.h, 10.4, if is_bk { t.text_bright } else { t.text_muted }, is_bk, TextAlign::Center, true);
+        d2d.draw_ui_text("Book", Rect::new(bk_r.x, bk_r.y, bk_r.w, bk_r.h), 10.4, if is_bk { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(is_bk, TextAlign::Center, true));
         d2d.fill_rounded(all_r.x, all_r.y, all_r.w, all_r.h, 2.0, if is_all { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text("All", all_r.x, all_r.y, all_r.w, all_r.h, 10.4, if is_all { t.text_bright } else { t.text_muted }, is_all, TextAlign::Center, true);
+        d2d.draw_ui_text("All", Rect::new(all_r.x, all_r.y, all_r.w, all_r.h), 10.4, if is_all { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(is_all, TextAlign::Center, true));
         st.push_hit(flt_r, HitAction::ToggleGraphFilters);
         st.push_hit(loc_r, HitAction::SetGraphScope(GraphScope::Local));
         st.push_hit(bk_r, HitAction::SetGraphScope(GraphScope::CurrentBook));
@@ -432,7 +421,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         if let Some(active_p) = st.active_note.clone() {
             let lk_r = Rect::new(rx - 56.0, ty + 2.0, 56.0, 24.0);
             d2d.fill_rounded(lk_r.x, lk_r.y, lk_r.w, lk_r.h, 2.0, if st.is_hovered(lk_r) { t.control_active } else { t.control_bg });
-            d2d.draw_ui_text("+ Link", lk_r.x, lk_r.y, lk_r.w, lk_r.h, 10.4, t.text_bright, false, TextAlign::Center, true);
+            d2d.draw_ui_text("+ Link", Rect::new(lk_r.x, lk_r.y, lk_r.w, lk_r.h), 10.4, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
             st.push_hit(lk_r, HitAction::PromptLinkNote(active_p));
         }
         area.y + 52.0
@@ -450,18 +439,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
 
     if wb_act {
         if st.board_items.is_empty() {
-            d2d.draw_ui_text(
-                "Pick a color and use Pen, Line, Box, or Eraser to sketch story maps.",
-                canvas.x,
-                canvas.y,
-                canvas.w,
-                canvas.h,
-                12.0,
-                t.text_dim,
-                false,
-                TextAlign::Center,
-                true,
-            );
+            d2d.draw_ui_text("Pick a color and use Pen, Line, Box, or Eraser to sketch story maps.", Rect::new(canvas.x, canvas.y, canvas.w, canvas.h), 12.0, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         }
         d2d.push_clip(canvas.x, canvas.y, canvas.w, canvas.h);
         for item in &st.board_items {
@@ -514,30 +492,19 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
     );
 
     if notes.is_empty() {
-        d2d.draw_ui_text(
-            if st.graph_scope == GraphScope::Local {
+        d2d.draw_ui_text(if st.graph_scope == GraphScope::Local {
                 "Open a note to inspect its direct links and backlinks."
             } else if st.graph_show_orphans {
                 "No notes in this view yet."
             } else {
                 "No connected notes yet — enable Orphans in Filters."
-            },
-            canvas.x,
-            canvas.y,
-            canvas.w,
-            canvas.h,
-            12.0,
-            t.text_dim,
-            false,
-            TextAlign::Center,
-            true,
-        );
+            }, Rect::new(canvas.x, canvas.y, canvas.w, canvas.h), 12.0, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
     } else {
         if st.cfg.show_chapter_progress {
             let done_n = notes.iter().filter(|n| n.done).count();
             let total_w: usize = notes.iter().map(|n| n.word_count).sum();
             let bar_lbl = format!("{}/{} done · {} words", done_n, notes.len(), total_w);
-            d2d.draw_ui_text(&bar_lbl, canvas.x + 12.0, canvas.y + 8.0, 220.0, 16.0, 10.2, t.text_dim, false, TextAlign::Left, true);
+            d2d.draw_ui_text(&bar_lbl, Rect::new(canvas.x + 12.0, canvas.y + 8.0, 220.0, 16.0), 10.2, t.text_dim, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         }
 
         let mut edges: Vec<(usize, usize)> = Vec::new();
@@ -617,7 +584,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             if n.encrypted && !st.is_book_unlocked(&n.book_slug) {
                 d2d.draw_lock_icon(nx + 10.0, ny - 10.0, true, t.text_muted);
             }
-            d2d.draw_ui_text(&n.title, nx - 82.0, ny + rad + 5.0, 164.0, 18.0, 10.2, if active || hov { t.text_bright } else { t.text_muted }, active, TextAlign::Center, true);
+            d2d.draw_ui_text(&n.title, Rect::new(nx - 82.0, ny + rad + 5.0, 164.0, 18.0), 10.2, if active || hov { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(active, TextAlign::Center, true));
             st.push_hit(nr, HitAction::OpenNote(n.path.clone()));
         }
     }
@@ -630,24 +597,24 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         let ph = (254.0 + grp_rows as f32 * 24.0 + legend_h).min(canvas.h - 24.0).max(240.0);
         let pr = Rect::new(canvas.x + canvas.w - pw - 12.0, canvas.y + 12.0, pw, ph);
         d2d.fill_rounded(pr.x, pr.y, pr.w, pr.h, 4.0, t.top_bg.with_alpha(0.95));
-        d2d.stroke_rounded(pr.x, pr.y, pr.w, pr.h, 4.0, t.border_focus, 1.0);
+        d2d.stroke_rounded(Rect::new(pr.x, pr.y, pr.w, pr.h), 4.0, t.border_focus, 1.0);
         d2d.push_clip(pr.x, pr.y, pr.w, pr.h);
         let mut py = pr.y + 10.0;
-        d2d.draw_ui_text("FILTERS", pr.x + 12.0, py, pw - 24.0, 14.0, 9.2, t.text_dim, true, TextAlign::Left, true);
+        d2d.draw_ui_text("FILTERS", Rect::new(pr.x + 12.0, py, pw - 24.0, 14.0), 9.2, t.text_dim, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         py += 18.0;
         let orp_r = Rect::new(pr.x + 10.0, py, pw - 20.0, 22.0);
         d2d.fill_rounded(orp_r.x, orp_r.y, orp_r.w, orp_r.h, 2.0, if st.graph_show_orphans { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text(if st.graph_show_orphans { "✓ Show Orphans" } else { "Show Orphans" }, orp_r.x + 8.0, orp_r.y, orp_r.w - 16.0, orp_r.h, 10.2, t.text_bright, false, TextAlign::Left, true);
+        d2d.draw_ui_text(if st.graph_show_orphans { "✓ Show Orphans" } else { "Show Orphans" }, Rect::new(orp_r.x + 8.0, orp_r.y, orp_r.w - 16.0, orp_r.h), 10.2, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         st.push_hit(orp_r, HitAction::ToggleGraphOrphans);
         py += 30.0;
 
         d2d.draw_line(pr.x + 10.0, py, pr.x + pw - 10.0, py, t.divider, 1.0);
         py += 8.0;
-        d2d.draw_ui_text("GROUPS", pr.x + 12.0, py, 90.0, 18.0, 9.2, t.text_dim, true, TextAlign::Left, true);
+        d2d.draw_ui_text("GROUPS", Rect::new(pr.x + 12.0, py, 90.0, 18.0), 9.2, t.text_dim, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         let add_g = Rect::new(pr.x + pw - 86.0, py - 2.0, 76.0, 19.0);
         d2d.fill_rounded(add_g.x, add_g.y, add_g.w, add_g.h, 2.0, if st.is_hovered(add_g) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(add_g.x, add_g.y, add_g.w, add_g.h, 2.0, t.divider, 1.0);
-        d2d.draw_ui_text("+ New group", add_g.x, add_g.y, add_g.w, add_g.h, 9.0, t.text_bright, false, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(add_g.x, add_g.y, add_g.w, add_g.h), 2.0, t.divider, 1.0);
+        d2d.draw_ui_text("+ New group", Rect::new(add_g.x, add_g.y, add_g.w, add_g.h), 9.0, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(add_g, HitAction::AddGraphGroup);
         py += 20.0;
 
@@ -657,7 +624,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             d2d.fill_rounded(row_r.x, row_r.y, row_r.w, row_r.h, 2.0, t.control_bg.with_alpha(0.75));
             let dot_r = Rect::new(row_r.x + 4.0, row_r.y + 3.0, 15.0, 15.0);
             d2d.fill_circle(dot_r.x + 7.5, dot_r.y + 7.5, 4.6, active_color(&t, g.color_idx));
-            d2d.draw_ui_text(&g.query, row_r.x + 22.0, row_r.y, row_r.w - 44.0, row_r.h, 9.8, t.text_bright, false, TextAlign::Left, true);
+            d2d.draw_ui_text(&g.query, Rect::new(row_r.x + 22.0, row_r.y, row_r.w - 44.0, row_r.h), 9.8, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
             let del_r = Rect::new(row_r.x + row_r.w - 19.0, row_r.y + 2.0, 17.0, 17.0);
             draw_close_x(d2d, del_r.x + 8.5, del_r.y + 8.5, 2.8, if st.is_hovered(del_r) { t.text_bright } else { t.text_dim });
             st.push_hit(dot_r, HitAction::CycleGraphGroupColor(gi));
@@ -669,7 +636,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
 
         let grp_r = Rect::new(pr.x + 10.0, py, pw - 20.0, 22.0);
         d2d.fill_rounded(grp_r.x, grp_r.y, grp_r.w, grp_r.h, 2.0, if st.graph_group_by_kind { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text(if st.graph_group_by_kind { "✓ Color by Kind" } else { "Color by Kind" }, grp_r.x + 8.0, grp_r.y, grp_r.w - 16.0, grp_r.h, 10.2, t.text_bright, false, TextAlign::Left, true);
+        d2d.draw_ui_text(if st.graph_group_by_kind { "✓ Color by Kind" } else { "Color by Kind" }, Rect::new(grp_r.x + 8.0, grp_r.y, grp_r.w - 16.0, grp_r.h), 10.2, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         st.push_hit(grp_r, HitAction::ToggleGraphGroupColor);
         py += 26.0;
         if st.graph_group_by_kind {
@@ -679,42 +646,42 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
                 let lx = pr.x + 14.0 + col_idx as f32 * 88.0;
                 let ly = py + row_idx as f32 * 16.0;
                 d2d.fill_circle(lx + 4.0, ly + 7.0, 3.2, t.tag_color(idx));
-                d2d.draw_ui_text(lbl, lx + 12.0, ly, 68.0, 14.0, 9.6, t.text_muted, false, TextAlign::Left, true);
+                d2d.draw_ui_text(lbl, Rect::new(lx + 12.0, ly, 68.0, 14.0), 9.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
             }
             py += 50.0;
         }
 
         d2d.draw_line(pr.x + 10.0, py, pr.x + pw - 10.0, py, t.divider, 1.0);
         py += 8.0;
-        d2d.draw_ui_text("FORCES", pr.x + 12.0, py, pw - 24.0, 14.0, 9.2, t.text_dim, true, TextAlign::Left, true);
+        d2d.draw_ui_text("FORCES", Rect::new(pr.x + 12.0, py, pw - 24.0, 14.0), 9.2, t.text_dim, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         py += 18.0;
-        d2d.draw_ui_text(&format!("Link Dist: {}px", st.graph_link_dist.round() as i32), pr.x + 12.0, py, 114.0, 20.0, 9.8, t.text_muted, false, TextAlign::Left, true);
+        d2d.draw_ui_text(&format!("Link Dist: {}px", st.graph_link_dist.round() as i32), Rect::new(pr.x + 12.0, py, 114.0, 20.0), 9.8, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         let lm = Rect::new(pr.x + pw - 62.0, py, 24.0, 20.0);
         let lp = Rect::new(pr.x + pw - 34.0, py, 24.0, 20.0);
         d2d.fill_rounded(lm.x, lm.y, lm.w, lm.h, 2.0, t.control_bg);
         d2d.fill_rounded(lp.x, lp.y, lp.w, lp.h, 2.0, t.control_bg);
-        d2d.draw_ui_text("-", lm.x, lm.y, lm.w, lm.h, 12.0, t.text_bright, true, TextAlign::Center, true);
-        d2d.draw_ui_text("+", lp.x, lp.y, lp.w, lp.h, 12.0, t.text_bright, true, TextAlign::Center, true);
+        d2d.draw_ui_text("-", Rect::new(lm.x, lm.y, lm.w, lm.h), 12.0, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+        d2d.draw_ui_text("+", Rect::new(lp.x, lp.y, lp.w, lp.h), 12.0, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
         st.push_hit(lm, HitAction::GraphAdjLinkDist(-1));
         st.push_hit(lp, HitAction::GraphAdjLinkDist(1));
         py += 28.0;
 
         d2d.draw_line(pr.x + 10.0, py, pr.x + pw - 10.0, py, t.divider, 1.0);
         py += 8.0;
-        d2d.draw_ui_text("DISPLAY", pr.x + 12.0, py, pw - 24.0, 14.0, 9.2, t.text_dim, true, TextAlign::Left, true);
+        d2d.draw_ui_text("DISPLAY", Rect::new(pr.x + 12.0, py, pw - 24.0, 14.0), 9.2, t.text_dim, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         py += 18.0;
         let arr_r = Rect::new(pr.x + 10.0, py, pw - 20.0, 22.0);
         d2d.fill_rounded(arr_r.x, arr_r.y, arr_r.w, arr_r.h, 2.0, if st.graph_show_arrows { t.control_active } else { t.control_bg });
-        d2d.draw_ui_text(if st.graph_show_arrows { "✓ Link Arrows" } else { "Link Arrows" }, arr_r.x + 8.0, arr_r.y, arr_r.w - 16.0, arr_r.h, 10.2, t.text_bright, false, TextAlign::Left, true);
+        d2d.draw_ui_text(if st.graph_show_arrows { "✓ Link Arrows" } else { "Link Arrows" }, Rect::new(arr_r.x + 8.0, arr_r.y, arr_r.w - 16.0, arr_r.h), 10.2, t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         st.push_hit(arr_r, HitAction::ToggleGraphArrows);
         py += 26.0;
-        d2d.draw_ui_text(&format!("Node Size: {}%", (st.graph_node_scale * 100.0).round() as i32), pr.x + 12.0, py, 114.0, 20.0, 9.8, t.text_muted, false, TextAlign::Left, true);
+        d2d.draw_ui_text(&format!("Node Size: {}%", (st.graph_node_scale * 100.0).round() as i32), Rect::new(pr.x + 12.0, py, 114.0, 20.0), 9.8, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
         let gm = Rect::new(pr.x + pw - 62.0, py, 24.0, 20.0);
         let gp = Rect::new(pr.x + pw - 34.0, py, 24.0, 20.0);
         d2d.fill_rounded(gm.x, gm.y, gm.w, gm.h, 2.0, t.control_bg);
         d2d.fill_rounded(gp.x, gp.y, gp.w, gp.h, 2.0, t.control_bg);
-        d2d.draw_ui_text("-", gm.x, gm.y, gm.w, gm.h, 12.0, t.text_bright, true, TextAlign::Center, true);
-        d2d.draw_ui_text("+", gp.x, gp.y, gp.w, gp.h, 12.0, t.text_bright, true, TextAlign::Center, true);
+        d2d.draw_ui_text("-", Rect::new(gm.x, gm.y, gm.w, gm.h), 12.0, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+        d2d.draw_ui_text("+", Rect::new(gp.x, gp.y, gp.w, gp.h), 12.0, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
         st.push_hit(gm, HitAction::GraphAdjNodeSize(-1));
         st.push_hit(gp, HitAction::GraphAdjNodeSize(1));
         d2d.pop_clip();
@@ -728,16 +695,16 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
     let add_r = Rect::new(lx, r2y, 64.0, 24.0);
     let ahov = st.is_hovered(add_r);
     d2d.fill_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, if ahov { t.control_active } else { t.control_bg });
-    d2d.stroke_rounded(add_r.x, add_r.y, add_r.w, add_r.h, 2.0, if ahov { t.border_focus } else { t.divider }, 1.0);
-    d2d.draw_ui_text("+ Card", add_r.x, add_r.y, add_r.w, add_r.h, 10.4, t.text_bright, true, TextAlign::Center, true);
+    d2d.stroke_rounded(Rect::new(add_r.x, add_r.y, add_r.w, add_r.h), 2.0, if ahov { t.border_focus } else { t.divider }, 1.0);
+    d2d.draw_ui_text("+ Card", Rect::new(add_r.x, add_r.y, add_r.w, add_r.h), 10.4, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
     st.push_hit(add_r, HitAction::CanvasAddCard);
     lx += add_r.w + 6.0;
 
     let note_r = Rect::new(lx, r2y, 66.0, 24.0);
     let nhov = st.is_hovered(note_r);
     d2d.fill_rounded(note_r.x, note_r.y, note_r.w, note_r.h, 2.0, if nhov { t.control_active } else { t.control_bg });
-    d2d.stroke_rounded(note_r.x, note_r.y, note_r.w, note_r.h, 2.0, if nhov { t.settings_accent } else { t.divider }, 1.0);
-    d2d.draw_ui_text("+ Note", note_r.x, note_r.y, note_r.w, note_r.h, 10.4, t.settings_accent, true, TextAlign::Center, true);
+    d2d.stroke_rounded(Rect::new(note_r.x, note_r.y, note_r.w, note_r.h), 2.0, if nhov { t.settings_accent } else { t.divider }, 1.0);
+    d2d.draw_ui_text("+ Note", Rect::new(note_r.x, note_r.y, note_r.w, note_r.h), 10.4, t.settings_accent, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
     st.push_hit(note_r, HitAction::CanvasPromptAddNote);
     st.push_tip(note_r, "Pin an existing Markdown note onto this canvas");
     lx += note_r.w + 10.0;
@@ -753,32 +720,21 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
         let act = st.canvas_name.eq_ignore_ascii_case(bname);
         d2d.fill_rounded(br.x, br.y, br.w, br.h, 2.0, if act { t.control_active } else { t.control_bg });
         if act {
-            d2d.stroke_rounded(br.x, br.y, br.w, br.h, 2.0, t.border_focus, 1.0);
+            d2d.stroke_rounded(Rect::new(br.x, br.y, br.w, br.h), 2.0, t.border_focus, 1.0);
         }
-        d2d.draw_ui_text(bname, br.x + 4.0, br.y, br.w - 8.0, br.h, 10.0, if act { t.text_bright } else { t.text_muted }, act, TextAlign::Center, true);
+        d2d.draw_ui_text(bname, Rect::new(br.x + 4.0, br.y, br.w - 8.0, br.h), 10.0, if act { t.text_bright } else { t.text_muted }, crate::ui::d2d::TextStyle::new(act, TextAlign::Center, true));
         st.push_hit(br, HitAction::CanvasSelectNamed(bname.clone()));
         lx += bw + 4.0;
     }
     let new_b = Rect::new(lx, r2y, 48.0, 24.0);
     d2d.fill_rounded(new_b.x, new_b.y, new_b.w, new_b.h, 2.0, if st.is_hovered(new_b) { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("+ New", new_b.x, new_b.y, new_b.w, new_b.h, 9.8, t.text_muted, false, TextAlign::Center, true);
+    d2d.draw_ui_text("+ New", Rect::new(new_b.x, new_b.y, new_b.w, new_b.h), 9.8, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
     st.push_hit(new_b, HitAction::CanvasPromptNew);
     st.push_tip(new_b, "Create a new named canvas board");
     lx += 56.0;
 
     if st.canvas_link_from.is_some() {
-        d2d.draw_ui_text(
-            "Click a target card to connect · Esc cancels",
-            lx,
-            r2y,
-            (area.x + area.w - pad - 188.0 - lx).max(60.0),
-            24.0,
-            10.0,
-            t.settings_accent,
-            false,
-            TextAlign::Left,
-            true,
-        );
+        d2d.draw_ui_text("Click a target card to connect · Esc cancels", Rect::new(lx, r2y, (area.x + area.w - pad - 188.0 - lx).max(60.0), 24.0), 10.0, t.settings_accent, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, true));
     }
 
     let mut rx_r2 = area.x + area.w - pad;
@@ -795,20 +751,20 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
     let snap_r = Rect::new(rx_r2 - 48.0, r2y, 48.0, 24.0);
 
     d2d.fill_rounded(snap_r.x, snap_r.y, snap_r.w, snap_r.h, 2.0, if st.canvas_snap { t.control_active } else { t.control_bg });
-    d2d.stroke_rounded(snap_r.x, snap_r.y, snap_r.w, snap_r.h, 2.0, if st.canvas_snap { t.border_focus } else { t.divider }, 1.0);
-    d2d.draw_ui_text("Grid", snap_r.x, snap_r.y, snap_r.w, snap_r.h, 10.2, if st.canvas_snap { t.settings_accent } else { t.text_muted }, st.canvas_snap, TextAlign::Center, true);
+    d2d.stroke_rounded(Rect::new(snap_r.x, snap_r.y, snap_r.w, snap_r.h), 2.0, if st.canvas_snap { t.border_focus } else { t.divider }, 1.0);
+    d2d.draw_ui_text("Grid", Rect::new(snap_r.x, snap_r.y, snap_r.w, snap_r.h), 10.2, if st.canvas_snap { t.settings_accent } else { t.text_muted }, crate::ui::d2d::TextStyle::new(st.canvas_snap, TextAlign::Center, true));
     st.push_hit(snap_r, HitAction::ToggleCanvasSnap);
 
     d2d.fill_rounded(zm_r.x, zm_r.y, zm_r.w, zm_r.h, 2.0, t.control_bg);
-    d2d.draw_ui_text("-", zm_r.x, zm_r.y, zm_r.w, zm_r.h, 12.0, t.text_bright, true, TextAlign::Center, true);
-    d2d.draw_ui_text(&format!("{}%", (st.canvas_zoom * 100.0).round() as i32), zpct_r.x, zpct_r.y, zpct_r.w, zpct_r.h, 9.8, t.text_muted, false, TextAlign::Center, true);
+    d2d.draw_ui_text("-", Rect::new(zm_r.x, zm_r.y, zm_r.w, zm_r.h), 12.0, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+    d2d.draw_ui_text(&format!("{}%", (st.canvas_zoom * 100.0).round() as i32), Rect::new(zpct_r.x, zpct_r.y, zpct_r.w, zpct_r.h), 9.8, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
     d2d.fill_rounded(zp_r.x, zp_r.y, zp_r.w, zp_r.h, 2.0, t.control_bg);
-    d2d.draw_ui_text("+", zp_r.x, zp_r.y, zp_r.w, zp_r.h, 12.0, t.text_bright, true, TextAlign::Center, true);
+    d2d.draw_ui_text("+", Rect::new(zp_r.x, zp_r.y, zp_r.w, zp_r.h), 12.0, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
     st.push_hit(zm_r, HitAction::CanvasAdjZoom(-1));
     st.push_hit(zp_r, HitAction::CanvasAdjZoom(1));
 
     d2d.fill_rounded(clr_r.x, clr_r.y, clr_r.w, clr_r.h, 2.0, if can_clear && st.is_hovered(clr_r) { t.control_active } else { t.control_bg });
-    d2d.draw_ui_text("Clear", clr_r.x, clr_r.y, clr_r.w, clr_r.h, 10.6, if can_clear { t.text_bright } else { t.text_dim.with_alpha(0.5) }, false, TextAlign::Center, true);
+    d2d.draw_ui_text("Clear", Rect::new(clr_r.x, clr_r.y, clr_r.w, clr_r.h), 10.6, if can_clear { t.text_bright } else { t.text_dim.with_alpha(0.5) }, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
     if can_clear {
         st.push_hit(clr_r, HitAction::CanvasClear);
     }
@@ -822,7 +778,7 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
     );
     st.board_rect = canvas;
     d2d.fill_rounded(canvas.x, canvas.y, canvas.w, canvas.h, 3.0, t.side_bg.with_alpha(if ambient { 0.72 } else { 1.0 }));
-    d2d.stroke_rounded(canvas.x, canvas.y, canvas.w, canvas.h, 3.0, t.divider, 1.0);
+    d2d.stroke_rounded(Rect::new(canvas.x, canvas.y, canvas.w, canvas.h), 3.0, t.divider, 1.0);
 
     d2d.push_clip(canvas.x, canvas.y, canvas.w, canvas.h);
 
@@ -852,28 +808,17 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
         let ex = canvas.x + (canvas.w - ew) * 0.5;
         let ey = canvas.y + (canvas.h - eh) * 0.5;
         d2d.fill_rounded(ex, ey, ew, eh, 6.0, t.card_bg());
-        d2d.stroke_rounded(ex, ey, ew, eh, 6.0, t.divider, 1.0);
-        d2d.draw_text("Spatial Canvas", ex, ey + 20.0, ew, 24.0, 14.5, t.title_text, true, TextAlign::Center, true);
-        d2d.draw_ui_text(
-            "Pin existing Markdown notes or arrange freeform cards with arrows.",
-            ex + 20.0,
-            ey + 48.0,
-            ew - 40.0,
-            20.0,
-            10.6,
-            t.text_muted,
-            false,
-            TextAlign::Center,
-            true,
-        );
+        d2d.stroke_rounded(Rect::new(ex, ey, ew, eh), 6.0, t.divider, 1.0);
+        d2d.draw_text("Spatial Canvas", Rect::new(ex, ey + 20.0, ew, 24.0), 14.5, t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
+        d2d.draw_ui_text("Pin existing Markdown notes or arrange freeform cards with arrows.", Rect::new(ex + 20.0, ey + 48.0, ew - 40.0, 20.0), 10.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         let b1 = Rect::new(ex + 24.0, ey + 82.0, 168.0, 30.0);
         let b2 = Rect::new(ex + 204.0, ey + 82.0, 144.0, 30.0);
         d2d.fill_rounded(b1.x, b1.y, b1.w, b1.h, 3.0, if st.is_hovered(b1) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(b1.x, b1.y, b1.w, b1.h, 3.0, t.settings_accent, 1.0);
-        d2d.draw_ui_text("+ Add Note from Vault", b1.x, b1.y, b1.w, b1.h, 10.6, t.text_bright, true, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(b1.x, b1.y, b1.w, b1.h), 3.0, t.settings_accent, 1.0);
+        d2d.draw_ui_text("+ Add Note from Vault", Rect::new(b1.x, b1.y, b1.w, b1.h), 10.6, t.text_bright, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
         d2d.fill_rounded(b2.x, b2.y, b2.w, b2.h, 3.0, if st.is_hovered(b2) { t.control_active } else { t.control_bg });
-        d2d.stroke_rounded(b2.x, b2.y, b2.w, b2.h, 3.0, t.divider, 1.0);
-        d2d.draw_ui_text("+ New Text Card", b2.x, b2.y, b2.w, b2.h, 10.6, t.text_muted, false, TextAlign::Center, true);
+        d2d.stroke_rounded(Rect::new(b2.x, b2.y, b2.w, b2.h), 3.0, t.divider, 1.0);
+        d2d.draw_ui_text("+ New Text Card", Rect::new(b2.x, b2.y, b2.w, b2.h), 10.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         st.push_hit(b1, HitAction::CanvasPromptAddNote);
         st.push_hit(b2, HitAction::CanvasAddCard);
     }
@@ -913,8 +858,8 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
             let lx = (x0 + x1) * 0.5 - 24.0;
             let ly = (y0 + y1) * 0.5 - 8.0;
             d2d.fill_rounded(lx, ly, 48.0, 15.0, 7.0, t.side_bg);
-            d2d.stroke_rounded(lx, ly, 48.0, 15.0, 7.0, t.divider, 1.0);
-            d2d.draw_ui_text(&e.label, lx + 4.0, ly, 40.0, 15.0, 8.6, t.text_muted, false, TextAlign::Center, true);
+            d2d.stroke_rounded(Rect::new(lx, ly, 48.0, 15.0), 7.0, t.divider, 1.0);
+            d2d.draw_ui_text(&e.label, Rect::new(lx + 4.0, ly, 40.0, 15.0), 8.6, t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
         }
     }
 
@@ -926,35 +871,27 @@ fn draw_canvas_mode(d2d: &mut D2d, st: &mut AppState, area: Rect, pad: f32, ambi
         let hov = st.is_hovered(cr);
         d2d.fill_rounded(cr.x, cr.y, cr.w, cr.h, 4.0, t.card_bg());
         d2d.fill_rect(cr.x + 2.0, cr.y + 1.0, (cr.w - 4.0).max(1.0), 2.5, accent);
-        d2d.stroke_rounded(
-            cr.x,
-            cr.y,
-            cr.w,
-            cr.h,
-            4.0,
-            if is_src { t.settings_accent } else if hov { t.border_focus } else { t.divider },
-            if is_src { 1.5 } else { 1.0 },
-        );
+        d2d.stroke_rounded(Rect::new(cr.x, cr.y, cr.w, cr.h), 4.0, if is_src { t.settings_accent } else if hov { t.border_focus } else { t.divider }, if is_src { 1.5 } else { 1.0 });
 
         let has_note = c.note_path.is_some();
         let title_r = Rect::new(cr.x + 10.0 * zoom, cr.y + 10.0 * zoom, (cr.w - (if has_note { 84.0 } else { 58.0 }) * zoom).max(20.0), 20.0 * zoom);
-        d2d.draw_text(&c.title, title_r.x, title_r.y, title_r.w, title_r.h, (12.0 * zoom).clamp(9.0, 16.0), t.title_text, true, TextAlign::Left, true);
+        d2d.draw_text(&c.title, Rect::new(title_r.x, title_r.y, title_r.w, title_r.h), (12.0 * zoom).clamp(9.0, 16.0), t.title_text, crate::ui::d2d::TextStyle::new(true, TextAlign::Left, true));
         let body_bot_pad = if has_note { 28.0 } else { 14.0 };
         if !c.body.trim().is_empty() {
-            d2d.draw_ui_text(&c.body, cr.x + 10.0 * zoom, cr.y + 34.0 * zoom, (cr.w - 26.0 * zoom).max(20.0), (cr.h - (34.0 + body_bot_pad) * zoom).max(12.0), (10.2 * zoom).clamp(8.0, 14.0), t.text_muted, false, TextAlign::Left, false);
+            d2d.draw_ui_text(&c.body, Rect::new(cr.x + 10.0 * zoom, cr.y + 34.0 * zoom, (cr.w - 26.0 * zoom).max(20.0), (cr.h - (34.0 + body_bot_pad) * zoom).max(12.0)), (10.2 * zoom).clamp(8.0, 14.0), t.text_muted, crate::ui::d2d::TextStyle::new(false, TextAlign::Left, false));
         }
 
         if let Some(ref np) = c.note_path {
             let md_r = Rect::new(cr.x + cr.w - 72.0 * zoom, cr.y + 10.0 * zoom, 26.0 * zoom, 15.0 * zoom);
             d2d.fill_rounded(md_r.x, md_r.y, md_r.w, md_r.h, 3.0, t.settings_accent.with_alpha(0.18));
-            d2d.stroke_rounded(md_r.x, md_r.y, md_r.w, md_r.h, 3.0, t.settings_accent.with_alpha(0.5), 1.0);
-            d2d.draw_ui_text("MD", md_r.x, md_r.y, md_r.w, md_r.h, (8.2 * zoom).clamp(7.0, 10.0), t.settings_accent, true, TextAlign::Center, true);
+            d2d.stroke_rounded(Rect::new(md_r.x, md_r.y, md_r.w, md_r.h), 3.0, t.settings_accent.with_alpha(0.5), 1.0);
+            d2d.draw_ui_text("MD", Rect::new(md_r.x, md_r.y, md_r.w, md_r.h), (8.2 * zoom).clamp(7.0, 10.0), t.settings_accent, crate::ui::d2d::TextStyle::new(true, TextAlign::Center, true));
 
             let open_r = Rect::new(cr.x + 10.0 * zoom, cr.y + cr.h - 24.0 * zoom, 48.0 * zoom, 17.0 * zoom);
             let ohov = st.is_hovered(open_r);
             d2d.fill_rounded(open_r.x, open_r.y, open_r.w, open_r.h, 2.0, if ohov { t.control_active } else { t.control_bg });
-            d2d.stroke_rounded(open_r.x, open_r.y, open_r.w, open_r.h, 2.0, if ohov { t.settings_accent } else { t.divider }, 1.0);
-            d2d.draw_ui_text("Open", open_r.x, open_r.y, open_r.w, open_r.h, (9.0 * zoom).clamp(7.5, 11.0), t.text_bright, false, TextAlign::Center, true);
+            d2d.stroke_rounded(Rect::new(open_r.x, open_r.y, open_r.w, open_r.h), 2.0, if ohov { t.settings_accent } else { t.divider }, 1.0);
+            d2d.draw_ui_text("Open", Rect::new(open_r.x, open_r.y, open_r.w, open_r.h), (9.0 * zoom).clamp(7.5, 11.0), t.text_bright, crate::ui::d2d::TextStyle::new(false, TextAlign::Center, true));
             st.push_hit(open_r, HitAction::CanvasOpenCardNote(std::path::PathBuf::from(np)));
             st.push_tip(open_r, "Open linked Markdown note");
         }

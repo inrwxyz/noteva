@@ -6,6 +6,11 @@ pub(crate) fn mouse_xy(lparam: LPARAM, scale: f32) -> (f32, f32) {
     (x, y)
 }
 
+/// Main Win32 window procedure for Noteva.
+///
+/// # Safety
+/// Must be invoked by the OS window dispatch loop with valid `hwnd` and message parameters
+/// while `APP_PTR`, if non-null, points to a live, exclusively accessed `AppCtx`.
 pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_NCCALCSIZE {
         if wparam.0 != 0 {
@@ -81,7 +86,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             }
             let (lx, ly) = (x / scale, y / scale);
             let min_drag_x = if ctx.st.locked { 0.0 } else { 236.0 };
-            if ly >= 0.0 && ly < TOP_BAR_H && lx >= min_drag_x && lx < ctx.st.top_drag_max_x {
+            if (0.0..TOP_BAR_H).contains(&ly) && lx >= min_drag_x && lx < ctx.st.top_drag_max_x {
                 return LRESULT(HTCAPTION as isize);
             }
             LRESULT(HTCLIENT as isize)
@@ -819,11 +824,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     req_redraw(hwnd);
                     return LRESULT(0);
                 }
-                if vk == VK_RETURN.0 || vk == VK_TAB.0 {
-                    if apply_autocomplete_idx(ctx, ctx.st.popup_selected) {
-                        req_redraw(hwnd);
-                        return LRESULT(0);
-                    }
+                if (vk == VK_RETURN.0 || vk == VK_TAB.0) && apply_autocomplete_idx(ctx, ctx.st.popup_selected) {
+                    req_redraw(hwnd);
+                    return LRESULT(0);
                 }
             }
 
@@ -1049,7 +1052,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 // Generate multi-peak organic bands for a calm top-bar spectrum.
                 let mut raw = [0.0f32; SPEC_BINS];
                 let ph = ctx.st.spec_phase;
-                for i in 0..SPEC_BINS {
+                for (i, slot) in raw.iter_mut().enumerate() {
                     let norm = i as f32 / (SPEC_BINS - 1) as f32;
                     let fi = i as f32;
                     let lobe1 = (-((norm - (0.20 + (ph * 0.23).sin() * 0.10)) / 0.18).powi(2)).exp();
@@ -1060,7 +1063,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         + 0.25 * (ph * 1.45 + fi * 0.73).sin()
                         + 0.20 * (ph * 2.15 - fi * 1.19).cos();
                     let env = (1.0 - norm * 0.32).max(0.45);
-                    raw[i] = (body * flutter * env).clamp(0.0, 1.0).powf(1.12);
+                    *slot = (body * flutter * env).clamp(0.0, 1.0).powf(1.12);
                 }
                 for i in 0..SPEC_BINS {
                     let l = if i > 0 { raw[i - 1] } else { raw[i] * 0.65 };
