@@ -1,4 +1,5 @@
 use crate::integrations::discord_rpc::RpcMode;
+use crate::integrations::local_llm::AiThinkLevel;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,6 +143,10 @@ pub struct AppConfig {
     pub window_w: i32,
     pub window_h: i32,
     pub graph_groups: Vec<GraphGroup>,
+    pub local_ai_enabled: bool,
+    pub local_ai_url: String,
+    pub local_ai_model: String,
+    pub local_ai_think: AiThinkLevel,
 }
 
 impl Default for AppConfig {
@@ -187,6 +192,10 @@ impl Default for AppConfig {
             window_w: 1440,
             window_h: 860,
             graph_groups: Vec::new(),
+            local_ai_enabled: false,
+            local_ai_url: "http://127.0.0.1:11434".to_string(),
+            local_ai_model: String::new(),
+            local_ai_think: AiThinkLevel::Fast,
         }
     }
 }

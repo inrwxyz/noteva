@@ -1,3 +1,4 @@
+pub mod ai_composer;
 pub mod board_view;
 pub mod books_view;
 pub mod d2d;

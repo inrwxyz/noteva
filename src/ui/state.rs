@@ -99,6 +99,7 @@ pub enum SettingsTab {
     Appearance,
     Typography,
     Writing,
+    LocalAi,
     Vault,
     MusicSync,
     Discord,
@@ -112,6 +113,8 @@ pub enum InputFocus {
     None,
     Editor,
     FlowChat,
+    AiPrompt,
+    LocalAiUrl,
     TitleEdit,
     ModalText,
     LockPass,
@@ -244,6 +247,25 @@ pub enum HitAction {
     FlowSubmit,
     FlowInsertPrefix(&'static str),
     FlowInsertDate,
+
+    ToggleAiMode,
+    ToggleLocalAiEnabled,
+    FocusLocalAiUrl,
+    ProbeLocalAi,
+    FocusAiPrompt,
+    AiSubmit,
+    AiStop,
+    AiTogglePopup(crate::ui::ai_composer::AiPopup),
+    AiClosePopup,
+    AiSetAction(crate::integrations::local_llm::AiAction),
+    AiSetTargetLang(String),
+    AiSelectModel(String),
+    AiSetThink(crate::integrations::local_llm::AiThinkLevel),
+    AiApplyReplace,
+    AiApplyInsert,
+    AiCopyResult,
+    AiDiscard,
+    AiToggleTrace,
     SetSideTab(SideTab),
     FormatBold,
     FormatItalic,
@@ -412,6 +434,7 @@ pub struct AppState {
     pub title_edit_text: String,
     pub title_edit_rect: Rect,
     pub flow: crate::ui::flow_mode::FlowState,
+    pub ai: crate::ui::ai_composer::AiState,
 
     // Multi-select bundling mode in Library view
     pub select_mode: bool,
@@ -611,6 +634,9 @@ impl AppState {
         }
         let in_write_ctx = self.view == View::Write && (self.editor_mode == EditorMode::Write || self.flow.active);
         if self.flow.active && self.flow.is_thinking(self.cfg.flow_speed_ms.max(300)) {
+            return CompanionState::Thinking;
+        }
+        if self.ai.running {
             return CompanionState::Thinking;
         }
         if in_write_ctx {

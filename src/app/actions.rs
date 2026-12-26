@@ -354,6 +354,8 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 return;
             }
             ctx.st.editor_toolbar_open = false;
+            ctx.st.ai.active = false;
+            ctx.st.ai.close_popup();
             if ctx.st.flow.active {
                 flush_pending_flow(ctx);
                 ctx.st.flow.active = false;
@@ -365,6 +367,196 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
                 ctx.st.input_focus = InputFocus::FlowChat;
                 ctx.st.caret_blink_at = Instant::now();
             }
+        }
+        HitAction::ToggleAiMode => {
+            if !ctx.st.cfg.local_ai_enabled {
+                return;
+            }
+            if !ctx.st.ai.is_online() {
+                ctx.st.show_toast("Local AI server not running on 127.0.0.1");
+                ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
+                    url: ctx.st.cfg.local_ai_url.clone(),
+                });
+                return;
+            }
+            ctx.st.editor_toolbar_open = false;
+            if ctx.st.flow.active {
+                flush_pending_flow(ctx);
+                ctx.st.flow.active = false;
+                ctx.st.flow.clear_runtime();
+            }
+            ctx.st.ai.active = !ctx.st.ai.active;
+            ctx.st.ai.close_popup();
+            if ctx.st.ai.active {
+                ctx.st.input_focus = InputFocus::AiPrompt;
+                ctx.st.caret_blink_at = Instant::now();
+            } else {
+                ctx.st.input_focus = InputFocus::Editor;
+            }
+        }
+        HitAction::ToggleLocalAiEnabled => {
+            ctx.st.cfg.local_ai_enabled = !ctx.st.cfg.local_ai_enabled;
+            ctx.st.cfg.save();
+            if ctx.st.cfg.local_ai_enabled {
+                ctx.st.ai.status = crate::integrations::local_llm::LlmServerStatus::Checking;
+                ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
+                    url: ctx.st.cfg.local_ai_url.clone(),
+                });
+            } else {
+                if let Some(flag) = ctx.st.ai.cancel_flag.take() {
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                ctx.st.ai.active = false;
+                ctx.st.ai.running = false;
+                ctx.st.ai.clear_result();
+                ctx.st.ai.close_popup();
+            }
+        }
+        HitAction::FocusLocalAiUrl => {
+            ctx.st.input_focus = InputFocus::LocalAiUrl;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::ProbeLocalAi => {
+            ctx.st.ai.status = crate::integrations::local_llm::LlmServerStatus::Checking;
+            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
+                url: ctx.st.cfg.local_ai_url.clone(),
+            });
+        }
+        HitAction::FocusAiPrompt => {
+            ctx.st.ai.close_popup();
+            ctx.st.input_focus = InputFocus::AiPrompt;
+            ctx.st.caret_blink_at = Instant::now();
+        }
+        HitAction::AiTogglePopup(pop) => {
+            if ctx.st.ai.popup == pop {
+                ctx.st.ai.close_popup();
+            } else {
+                ctx.st.ai.popup = pop;
+            }
+        }
+        HitAction::AiClosePopup => {
+            ctx.st.ai.close_popup();
+        }
+        HitAction::AiSetAction(a) => {
+            ctx.st.ai.action = a;
+            ctx.st.ai.close_popup();
+        }
+        HitAction::AiSetTargetLang(lang) => {
+            ctx.st.ai.target_lang = lang;
+            ctx.st.ai.close_popup();
+        }
+        HitAction::AiSelectModel(m) => {
+            ctx.st.cfg.local_ai_model = m;
+            ctx.st.cfg.save();
+            ctx.st.ai.close_popup();
+        }
+        HitAction::AiSetThink(lvl) => {
+            ctx.st.cfg.local_ai_think = lvl;
+            ctx.st.cfg.save();
+        }
+        HitAction::AiSubmit => {
+            if !ctx.st.cfg.local_ai_enabled || !ctx.st.ai.is_online() {
+                ctx.st.show_toast("Local AI server not running on 127.0.0.1");
+                return;
+            }
+            if ctx.st.ai.running {
+                return;
+            }
+            if ctx.st.active_note.is_none() {
+                ctx.st.show_toast("Open a note first");
+                return;
+            }
+            if ctx.st.cfg.local_ai_model.trim().is_empty() {
+                if let Some(first) = ctx.st.ai.models().first().cloned() {
+                    ctx.st.cfg.local_ai_model = first;
+                    ctx.st.cfg.save();
+                } else {
+                    ctx.st.show_toast("Pull a local model first");
+                    return;
+                }
+            }
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            ctx.st.ai.close_popup();
+            ctx.st.ai.clear_result();
+            ctx.st.ai.result_open = true;
+            ctx.st.ai.running = true;
+            ctx.st.ai.started_at = Some(Instant::now());
+            ctx.st.ai.stage_phase = 0.0;
+            ctx.st.ai.cancel_flag = Some(cancel.clone());
+            ctx.st.ai.last_meta = format!(
+                "{} · {} · {}",
+                ctx.st.cfg.local_ai_model,
+                ctx.st.ai.action.label(),
+                ctx.st.cfg.local_ai_think.label()
+            );
+            let note_text = ctx.st.editor_text.clone();
+            let instruction = ctx.st.ai.prompt.clone();
+            ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Generate {
+                url: ctx.st.cfg.local_ai_url.clone(),
+                model: ctx.st.cfg.local_ai_model.clone(),
+                action: ctx.st.ai.action,
+                target_lang: ctx.st.ai.target_lang.clone(),
+                think: ctx.st.cfg.local_ai_think,
+                note_text,
+                instruction,
+                cancel,
+            });
+        }
+        HitAction::AiStop => {
+            if let Some(flag) = ctx.st.ai.cancel_flag.take() {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            ctx.st.ai.running = false;
+            ctx.st.ai.clear_result();
+        }
+        HitAction::AiApplyReplace => {
+            if !ctx.st.ai.result_text.trim().is_empty() {
+                ctx.st.push_undo();
+                ctx.st.editor_text = ctx.st.ai.result_text.clone();
+                let max_c = ctx.st.editor_text.chars().count();
+                ctx.st.caret = max_c;
+                ctx.st.sel_anchor = max_c;
+                ctx.st.editor_dirty = true;
+                ctx.st.last_edit_at = Some(Instant::now());
+                ctx.st.ai.clear_result();
+                ctx.st.ai.prompt.clear();
+                save_active(ctx, false);
+                ctx.st.show_toast("Note replaced (Ctrl+Z to undo)");
+            }
+        }
+        HitAction::AiApplyInsert => {
+            if !ctx.st.ai.result_text.trim().is_empty() {
+                ctx.st.push_undo();
+                let base = ctx.st.editor_text.trim_end().to_string();
+                ctx.st.editor_text = if base.is_empty() {
+                    ctx.st.ai.result_text.clone()
+                } else {
+                    format!("{base}\n\n{}", ctx.st.ai.result_text)
+                };
+                let max_c = ctx.st.editor_text.chars().count();
+                ctx.st.caret = max_c;
+                ctx.st.sel_anchor = max_c;
+                ctx.st.editor_dirty = true;
+                ctx.st.last_edit_at = Some(Instant::now());
+                ctx.st.ai.clear_result();
+                ctx.st.ai.prompt.clear();
+                save_active(ctx, false);
+                ctx.st.show_toast("Inserted below (Ctrl+Z to undo)");
+            }
+        }
+        HitAction::AiCopyResult => {
+            if !ctx.st.ai.result_text.is_empty() {
+                unsafe {
+                    set_clipboard_text(ctx.hwnd, &ctx.st.ai.result_text);
+                }
+                ctx.st.show_toast("Preview copied");
+            }
+        }
+        HitAction::AiDiscard => {
+            ctx.st.ai.clear_result();
+        }
+        HitAction::AiToggleTrace => {
+            ctx.st.ai.show_trace = !ctx.st.ai.show_trace;
         }
         HitAction::FocusFlowInput => {
             ctx.st.input_focus = InputFocus::FlowChat;
@@ -721,6 +913,12 @@ pub(crate) fn handle_action(ctx: &mut AppCtx, act: HitAction) {
             ctx.st.scroll_settings = 0.0;
             if t == SettingsTab::SyncBackup && !ctx.st.gh_probe.checked {
                 ctx.st.sync_worker.send(SyncJob::ProbeGitHub);
+            }
+            if t == SettingsTab::LocalAi && ctx.st.cfg.local_ai_enabled {
+                ctx.st.ai.status = crate::integrations::local_llm::LlmServerStatus::Checking;
+                ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
+                    url: ctx.st.cfg.local_ai_url.clone(),
+                });
             }
         }
         HitAction::SetTheme(name) => {

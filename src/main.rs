@@ -158,6 +158,7 @@ fn main() {
             title_edit_text: String::new(),
             title_edit_rect: Rect::new(-200.0, -200.0, 0.0, 0.0),
             flow: noteva::ui::flow_mode::FlowState::default(),
+            ai: noteva::ui::ai_composer::AiState::new(),
             scroll_list: 0.0,
             select_mode: false,
             selected_docs: Vec::new(),

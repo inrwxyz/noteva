@@ -189,6 +189,14 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
+            if ctx.st.ai.popup != crate::ui::ai_composer::AiPopup::None
+                && !ctx.st.ai.popup_rect.contains(x, y)
+                && !ctx.st.ai.popup_anchor.contains(x, y)
+            {
+                ctx.st.ai.close_popup();
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
             if ctx.st.color_picker_open
                 && !ctx.st.color_picker_btn_rect.contains(x, y)
                 && !ctx.st.color_picker_rect.contains(x, y)
@@ -436,6 +444,9 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 View::Write | View::Home if ctx.st.side_panel_rect.contains(ctx.st.hover_x, ctx.st.hover_y) => {
                     ctx.st.scroll_side = (ctx.st.scroll_side - step).clamp(0.0, ctx.st.side_max_scroll);
                 }
+                View::Write if ctx.st.ai.active && ctx.st.ai.result_open => {
+                    ctx.st.ai.result_scroll = (ctx.st.ai.result_scroll - step).clamp(0.0, ctx.st.ai.result_max_scroll);
+                }
                 View::Write => ctx.st.editor_scroll = (ctx.st.editor_scroll - step).clamp(0.0, ctx.st.editor_max_scroll),
                 View::Settings => ctx.st.scroll_settings = (ctx.st.scroll_settings - step).clamp(0.0, ctx.st.settings_max_scroll),
                 View::Books | View::Journal => ctx.st.scroll_list = (ctx.st.scroll_list - step).max(0.0),
@@ -465,6 +476,11 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.title_edit_text.push_str(&committed.replace(['\r', '\n'], ""));
                     } else if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
                         ctx.st.flow.draft.push_str(&committed);
+                    } else if ctx.st.view == View::Write && ctx.st.ai.active && ctx.st.input_focus == InputFocus::AiPrompt {
+                        ctx.st.ai.prompt.push_str(&committed.replace(['\r', '\n'], ""));
+                    } else if ctx.st.input_focus == InputFocus::LocalAiUrl {
+                        ctx.st.cfg.local_ai_url.push_str(&committed.replace(['\r', '\n'], ""));
+                        ctx.st.cfg.save();
                     } else if ctx.st.view == View::Write && ctx.st.editor_mode == EditorMode::Write && ctx.st.input_focus == InputFocus::Editor {
                         replace_selection(ctx, &committed);
                     }
@@ -522,6 +538,13 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     }
                 } else if ctx.st.view == View::Write && ctx.st.flow.active && ctx.st.input_focus == InputFocus::FlowChat {
                     ctx.st.flow.draft.push(ch);
+                } else if ctx.st.view == View::Write && ctx.st.ai.active && ctx.st.input_focus == InputFocus::AiPrompt {
+                    ctx.st.ai.prompt.push(ch);
+                } else if ctx.st.input_focus == InputFocus::LocalAiUrl {
+                    if ctx.st.cfg.local_ai_url.len() < 120 {
+                        ctx.st.cfg.local_ai_url.push(ch);
+                        ctx.st.cfg.save();
+                    }
                 } else if ctx.st.view == View::Write && ctx.st.editor_mode == EditorMode::Write && ctx.st.input_focus == InputFocus::Editor {
                     replace_selection(ctx, &ch.to_string());
                 }
@@ -549,6 +572,8 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     ctx.st.home_folder_menu_open = false;
                 } else if ctx.st.canvas_link_from.is_some() {
                     ctx.st.canvas_link_from = None;
+                } else if ctx.st.ai.popup != crate::ui::ai_composer::AiPopup::None {
+                    ctx.st.ai.close_popup();
                 } else if ctx.st.color_picker_open {
                     ctx.st.color_picker_open = false;
                 } else if ctx.st.editor_toolbar_open {
@@ -642,21 +667,26 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 req_redraw(hwnd);
                 return LRESULT(0);
             }
-            if matches!(ctx.st.input_focus, InputFocus::RpcClientId | InputFocus::GitHubRepo | InputFocus::GitHubAccount) {
+            if matches!(ctx.st.input_focus, InputFocus::RpcClientId | InputFocus::GitHubRepo | InputFocus::GitHubAccount | InputFocus::LocalAiUrl) {
                 let target_focus = ctx.st.input_focus;
                 if vk == VK_BACK.0 {
                     match target_focus {
                         InputFocus::RpcClientId => { ctx.st.cfg.discord_client_id.pop(); sync_discord(ctx); }
                         InputFocus::GitHubRepo => { ctx.st.cfg.github_repo.pop(); }
                         InputFocus::GitHubAccount => { ctx.st.cfg.github_account.pop(); }
+                        InputFocus::LocalAiUrl => { ctx.st.cfg.local_ai_url.pop(); }
                         _ => {}
                     }
                     ctx.st.cfg.save();
                 } else if vk == VK_RETURN.0 {
                     ctx.st.input_focus = InputFocus::None;
                     ctx.st.cfg.save();
-                    sync_discord(ctx);
-                    ctx.st.show_toast("Saved");
+                    if target_focus == InputFocus::LocalAiUrl {
+                        handle_action(ctx, HitAction::ProbeLocalAi);
+                    } else {
+                        sync_discord(ctx);
+                        ctx.st.show_toast("Saved");
+                    }
                 } else if ctrl && vk == VK_V.0 {
                     if let Some(s) = get_clipboard_text(hwnd) {
                         let clean = s.trim().to_string();
@@ -667,9 +697,27 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                             }
                             InputFocus::GitHubRepo => ctx.st.cfg.github_repo = clean.chars().take(120).collect(),
                             InputFocus::GitHubAccount => ctx.st.cfg.github_account = clean.chars().take(64).collect(),
+                            InputFocus::LocalAiUrl => ctx.st.cfg.local_ai_url = clean.chars().take(120).collect(),
                             _ => {}
                         }
                         ctx.st.cfg.save();
+                    }
+                }
+                req_redraw(hwnd);
+                return LRESULT(0);
+            }
+            if ctx.st.view == View::Write && ctx.st.ai.active && ctx.st.input_focus == InputFocus::AiPrompt {
+                if vk == VK_BACK.0 {
+                    ctx.st.ai.prompt.pop();
+                } else if vk == VK_RETURN.0 {
+                    if ctx.st.ai.running {
+                        handle_action(ctx, HitAction::AiStop);
+                    } else {
+                        handle_action(ctx, HitAction::AiSubmit);
+                    }
+                } else if ctrl && vk == VK_V.0 {
+                    if let Some(s) = get_clipboard_text(hwnd) {
+                        ctx.st.ai.prompt.push_str(&s.replace(['\r', '\n'], " "));
                     }
                 }
                 req_redraw(hwnd);
@@ -925,6 +973,60 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         ctx.st.show_toast(format!("Sync error: {e}"));
                     }
                 }
+                dirty = true;
+            }
+            if !ctx.st.ai.auto_probed && ctx.st.cfg.local_ai_enabled && !ctx.st.locked {
+                ctx.st.ai.auto_probed = true;
+                ctx.st.ai.status = crate::integrations::local_llm::LlmServerStatus::Checking;
+                ctx.st.ai.worker.send(crate::integrations::local_llm::LlmJob::Probe {
+                    url: ctx.st.cfg.local_ai_url.clone(),
+                });
+            }
+            for ev in ctx.st.ai.worker.drain() {
+                use crate::integrations::local_llm::{LlmEvent, LlmServerStatus};
+                match ev {
+                    LlmEvent::Status(status) => {
+                        if let LlmServerStatus::Online(ref mods) = status {
+                            if !mods.is_empty() && !mods.iter().any(|m| m == &ctx.st.cfg.local_ai_model) {
+                                ctx.st.cfg.local_ai_model = mods[0].clone();
+                                ctx.st.cfg.save();
+                            }
+                        }
+                        ctx.st.ai.status = status;
+                    }
+                    LlmEvent::StreamStarted => {
+                        ctx.st.ai.running = true;
+                    }
+                    LlmEvent::ThinkingDelta(th) => {
+                        ctx.st.ai.thinking_text.push_str(&th);
+                    }
+                    LlmEvent::ContentDelta(ct) => {
+                        ctx.st.ai.result_text.push_str(&ct);
+                    }
+                    LlmEvent::Done { content, thinking } => {
+                        ctx.st.ai.running = false;
+                        ctx.st.ai.cancel_flag = None;
+                        if !content.is_empty() {
+                            ctx.st.ai.result_text = content;
+                        }
+                        if !thinking.is_empty() {
+                            ctx.st.ai.thinking_text = thinking;
+                        }
+                    }
+                    LlmEvent::Cancelled => {
+                        ctx.st.ai.running = false;
+                        ctx.st.ai.cancel_flag = None;
+                    }
+                    LlmEvent::Error(e) => {
+                        ctx.st.ai.running = false;
+                        ctx.st.ai.cancel_flag = None;
+                        ctx.st.ai.error_msg = e;
+                    }
+                }
+                dirty = true;
+            }
+            if ctx.st.ai.running {
+                ctx.st.ai.stage_phase += 0.16;
                 dirty = true;
             }
             // Idle auto-lock watchdog for both App Lock and in-memory book keys.

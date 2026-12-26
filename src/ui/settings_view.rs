@@ -54,6 +54,9 @@ fn draw_tab_icon(d2d: &D2d, tab: SettingsTab, cx: f32, cy: f32, col: Rgba) {
             d2d.draw_line(cx - 4.5, cy + 4.5, cx - 1.8, cy + 4.5, col, 1.1);
             d2d.draw_line(cx - 4.5, cy + 6.0, cx + 4.5, cy + 6.0, col.with_alpha(0.55), 1.0);
         }
+        SettingsTab::LocalAi => {
+            crate::ui::ai_composer::draw_ai_spark_icon(d2d, cx, cy, 5.2, col);
+        }
         SettingsTab::Vault => {
             d2d.stroke_rect(cx - 5.5, cy - 3.0, 11.0, 7.8, col, 1.2);
             d2d.draw_line(cx - 5.5, cy - 3.0, cx - 1.2, cy - 5.0, col, 1.2);
@@ -154,6 +157,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         (SettingsTab::Appearance, "Appearance"),
         (SettingsTab::Typography, "Typography"),
         (SettingsTab::Writing, "Writing Tools"),
+        (SettingsTab::LocalAi, "Local AI"),
         (SettingsTab::Vault, "Vault & Trash"),
         (SettingsTab::MusicSync, "Music Sync"),
         (SettingsTab::Discord, "Discord RPC"),
@@ -188,6 +192,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         SettingsTab::Appearance => 560.0,
         SettingsTab::Typography => 430.0,
         SettingsTab::Writing => 640.0,
+        SettingsTab::LocalAi => 420.0 + st.ai.models().len() as f32 * 34.0,
         SettingsTab::Vault => 480.0 + (st.cfg.external_folders.len() + trash_items.len()) as f32 * 34.0,
         SettingsTab::MusicSync => 290.0,
         SettingsTab::Discord => 340.0,
@@ -797,6 +802,110 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
             d2d.draw_ui_text("+", p_r.x, p_r.y, p_r.w, p_r.h, 14.0, t.text_bright, true, TextAlign::Center, true);
             push_clipped(st, clip, m_r, HitAction::AdjAutoLockMinutes(-5));
             push_clipped(st, clip, p_r, HitAction::AdjAutoLockMinutes(5));
+        }
+        SettingsTab::LocalAi => {
+            use crate::integrations::local_llm::{AiThinkLevel, LlmServerStatus};
+            d2d.draw_text("Local AI", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
+            y += 30.0;
+            d2d.draw_ui_text(
+                "Strict loopback connector (127.0.0.1 only). Zero cloud APIs and zero bundled model bloat.",
+                cx,
+                y,
+                cw,
+                18.0,
+                10.8,
+                t.text_dim,
+                false,
+                TextAlign::Left,
+                true,
+            );
+            y += 28.0;
+
+            draw_toggle(
+                d2d,
+                st,
+                clip,
+                cx,
+                y,
+                cw,
+                "Enable Local AI",
+                "Default Off — hides the AI button completely when turned Off",
+                st.cfg.local_ai_enabled,
+                HitAction::ToggleLocalAiEnabled,
+            );
+            y += 52.0;
+
+            d2d.draw_ui_text("Loopback server URL", cx, y, cw, 16.0, 11.2, t.text_muted, false, TextAlign::Left, true);
+            y += 20.0;
+            let url_w = (cw - 122.0).max(120.0);
+            let url_val = st.cfg.local_ai_url.clone();
+            draw_input_box(
+                d2d,
+                st,
+                clip,
+                cx,
+                y,
+                url_w,
+                &url_val,
+                "http://127.0.0.1:11434",
+                st.input_focus == InputFocus::LocalAiUrl,
+                HitAction::FocusLocalAiUrl,
+            );
+            let det_r = Rect::new(cx + url_w + 8.0, y, 114.0, 28.0);
+            let dhov = clip_rect(clip, det_r).map(|c| st.is_hovered(c)).unwrap_or(false);
+            d2d.fill_rounded(det_r.x, det_r.y, det_r.w, det_r.h, 6.0, if dhov { t.control_active } else { t.control_bg });
+            d2d.stroke_rounded(det_r.x, det_r.y, det_r.w, det_r.h, 6.0, t.border_focus, 1.0);
+            d2d.draw_ui_text("Detect Models", det_r.x, det_r.y, det_r.w, det_r.h, 10.8, t.text_bright, true, TextAlign::Center, true);
+            push_clipped(st, clip, det_r, HitAction::ProbeLocalAi);
+            y += 36.0;
+
+            let (status_txt, status_col) = match &st.ai.status {
+                LlmServerStatus::Unknown => ("Not checked yet — click Detect Models.".to_string(), t.text_dim),
+                LlmServerStatus::Checking => ("Checking 127.0.0.1…".to_string(), t.settings_accent),
+                LlmServerStatus::Online(mods) if mods.is_empty() => ("Server online, no models installed (run: ollama pull qwen3.5:2b).".to_string(), t.inline_color("amber")),
+                LlmServerStatus::Online(mods) => (format!("Connected · {} model(s) detected", mods.len()), t.inline_color("green")),
+                LlmServerStatus::Offline => ("Offline — AI button stays grayed out until a local server runs.".to_string(), t.text_muted),
+                LlmServerStatus::Error(e) => (e.clone(), Rgba::rgb(232, 108, 108)),
+            };
+            d2d.draw_ui_text(&status_txt, cx, y, cw, 18.0, 10.6, status_col, false, TextAlign::Left, true);
+            y += 28.0;
+
+            d2d.draw_ui_text("Default thinking level", cx, y, cw, 18.0, 11.2, t.text_muted, false, TextAlign::Left, true);
+            y += 22.0;
+            let tw = (cw - 16.0) / 3.0;
+            for (i, lvl) in [AiThinkLevel::Fast, AiThinkLevel::Think, AiThinkLevel::Deep].into_iter().enumerate() {
+                let r = Rect::new(cx + i as f32 * (tw + 8.0), y, tw, 28.0);
+                let active = st.cfg.local_ai_think == lvl;
+                d2d.fill_rounded(r.x, r.y, r.w, r.h, 6.0, if active { t.control_active } else { t.control_bg });
+                if active {
+                    d2d.stroke_rounded(r.x, r.y, r.w, r.h, 6.0, t.settings_accent, 1.0);
+                }
+                d2d.draw_ui_text(lvl.label(), r.x, r.y, r.w, r.h, 11.2, if active { t.text_bright } else { t.text_muted }, active, TextAlign::Center, true);
+                push_clipped(st, clip, r, HitAction::AiSetThink(lvl));
+            }
+            y += 42.0;
+
+            let models: Vec<String> = st.ai.models().to_vec();
+            d2d.draw_ui_text("Installed models", cx, y, cw, 18.0, 11.2, t.text_muted, false, TextAlign::Left, true);
+            y += 22.0;
+            if models.is_empty() {
+                d2d.draw_ui_text("No local models detected yet.", cx, y, cw, 22.0, 10.6, t.text_dim, false, TextAlign::Left, true);
+            } else {
+                for m in models {
+                    let active = st.cfg.local_ai_model == m;
+                    let mr = Rect::new(cx, y, cw, 28.0);
+                    d2d.fill_rounded(mr.x, mr.y, mr.w, mr.h, 6.0, if active { t.control_active } else { t.control_bg });
+                    if active {
+                        d2d.stroke_rounded(mr.x, mr.y, mr.w, mr.h, 6.0, t.settings_accent, 1.0);
+                    }
+                    d2d.draw_ui_text(&m, mr.x + 10.0, mr.y, mr.w - 72.0, mr.h, 11.0, if active { t.text_bright } else { t.text_muted }, active, TextAlign::Left, true);
+                    if active {
+                        d2d.draw_ui_text("Selected", mr.x + mr.w - 64.0, mr.y, 56.0, mr.h, 9.8, t.settings_accent, true, TextAlign::Right, true);
+                    }
+                    push_clipped(st, clip, mr, HitAction::AiSelectModel(m));
+                    y += 34.0;
+                }
+            }
         }
         SettingsTab::About => {
             d2d.draw_text("About Noteva", cx, y, cw, 26.0, 17.0, t.text_bright, true, TextAlign::Left, true);
