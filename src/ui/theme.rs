@@ -191,8 +191,8 @@ fn make_light(
 }
 
 pub const THEME_NAMES: &[&str] = &[
-    "Nocturne", "Carbon", "Charcoal", "Onyx", "Slate", "Abyss", "Indigo",
-    "Espresso", "Forest", "Plum", "Nordic", "Graphite", "Sand", "Paper",
+    "Matte Metal", "Graphite", "Onyx", "Nocturne", "Carbon", "Charcoal", "Slate", "Abyss",
+    "Indigo", "Espresso", "Forest", "Plum", "Nordic", "Sand", "Paper",
 ];
 
 pub const FONT_NAMES: &[&str] = &[
@@ -222,6 +222,31 @@ pub fn get_theme(name: &str) -> Theme {
         "Forest" => make_dark("Forest", (12, 18, 15), (17, 26, 22), (14, 22, 18), (134, 212, 164), (174, 196, 148), (196, 212, 128), (134, 212, 164)),
         "Plum" => make_dark("Plum", (20, 14, 22), (28, 20, 31), (24, 17, 26), (226, 152, 192), (184, 152, 232), (186, 198, 132), (226, 152, 192)),
         "Nordic" => make_dark("Nordic", (26, 30, 38), (34, 40, 50), (30, 35, 44), (136, 196, 208), (180, 158, 184), (168, 196, 140), (136, 196, 208)),
+        "Matte Metal" => Theme {
+            // Pure-black top/bottom chrome with dark brushed-metal slate surfaces and hairline rims.
+            name: "Matte Metal",
+            is_light: false,
+            top_bg: Rgba::rgb(3, 3, 5),
+            main_bg: Rgba::rgb(11, 11, 15),
+            side_bg: Rgba::rgb(7, 7, 10),
+            bottom_bg: Rgba::rgb(3, 3, 5),
+            rail_bg: Rgba::rgb(0, 0, 0),
+            border_focus: Rgba::rgb(74, 76, 86),
+            divider: Rgba::rgb(30, 31, 38),
+            title_text: Rgba::rgb(238, 240, 245),
+            artist_text: Rgba::rgb(158, 162, 174),
+            text_bright: Rgba::rgb(232, 235, 240),
+            text_muted: Rgba::rgb(150, 154, 166),
+            text_dim: Rgba::rgb(96, 100, 112),
+            playing_time: Rgba::rgb(176, 184, 198),
+            playing_row_bg: Rgba::rgba(220, 224, 235, 18),
+            hover_row_bg: Rgba::rgba(220, 224, 235, 10),
+            control_bg: Rgba::rgb(25, 26, 32),
+            control_hover: Rgba::rgb(36, 38, 46),
+            control_active: Rgba::rgb(44, 46, 54),
+            settings_accent: Rgba::rgb(226, 86, 82),
+            vis_bar: Rgba::rgb(206, 210, 218),
+        },
         "Graphite" => Theme {
             // Deep sculpted matte-metallic graphite surface hierarchy with crisp hairlines.
             name: "Graphite",
@@ -281,6 +306,8 @@ impl Theme {
     pub fn code_bg(&self) -> Rgba {
         if self.is_light {
             Rgba::rgba(18, 24, 36, 16)
+        } else if self.name == "Matte Metal" {
+            Rgba::rgb(6, 6, 9)
         } else {
             Rgba::rgb(13, 14, 18)
         }
@@ -289,6 +316,8 @@ impl Theme {
     pub fn card_bg(&self) -> Rgba {
         if self.is_light {
             Rgba::rgba(255, 255, 255, 185)
+        } else if self.name == "Matte Metal" {
+            Rgba::rgb(19, 20, 26)
         } else {
             Rgba::rgb(22, 24, 29)
         }

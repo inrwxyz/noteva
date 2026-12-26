@@ -551,6 +551,24 @@ fn main() {
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasOpenCardNote(_))));
     assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::CanvasPromptNew)));
 
+    // 18 & 19. New Matte Metal theme (pure black top bar, dark metal body, crimson accent).
+    st.cfg.theme_name = "Matte Metal".to_string();
+    st.theme = get_theme("Matte Metal");
+    st.view = View::Write;
+    st.editor_mode = EditorMode::Read;
+    st.side_tab = SideTab::Info;
+    st.active_book_slug = Some(bundle_slug.clone());
+    st.active_note = Some(rich_doc.clone());
+    st.editor_text = fs::read_to_string(&rich_doc).unwrap();
+    st.editor_scroll = 0.0;
+    snap("18_theme_matte_metal", &mut st, &mut d2d);
+
+    st.view = View::Settings;
+    st.settings_tab = SettingsTab::Appearance;
+    st.scroll_settings = 0.0;
+    snap("19_settings_matte_metal", &mut st, &mut d2d);
+    assert!(st.hit_zones.iter().any(|(_, a)| matches!(a, HitAction::SetTheme(ref nm) if nm == "Matte Metal")));
+
     let mut failed = false;
     if !capture_mode {
         for (name, cur) in &scenes {
@@ -613,6 +631,8 @@ fn name_to_static(s: &str) -> &'static str {
         "15_color_picker" => "15_color_picker",
         "16_graph_local_groups" => "16_graph_local_groups",
         "17_canvas_note_cards" => "17_canvas_note_cards",
+        "18_theme_matte_metal" => "18_theme_matte_metal",
+        "19_settings_matte_metal" => "19_settings_matte_metal",
         _ => "scene",
     }
 }

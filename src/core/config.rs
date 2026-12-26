@@ -148,7 +148,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             vault_dir: default_vault_dir(),
-            theme_name: "Graphite".to_string(),
+            theme_name: "Matte Metal".to_string(),
             bg_style: BgStyle::Standard,
             font_family: "Georgia".to_string(),
             editor_font_size: 15.0,

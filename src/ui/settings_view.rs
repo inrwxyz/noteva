@@ -185,7 +185,7 @@ pub fn draw(d2d: &mut D2d, st: &mut AppState, area: Rect, ambient: bool) {
         Vec::new()
     };
     let content_h: f32 = match st.settings_tab {
-        SettingsTab::Appearance => 520.0,
+        SettingsTab::Appearance => 560.0,
         SettingsTab::Typography => 430.0,
         SettingsTab::Writing => 640.0,
         SettingsTab::Vault => 480.0 + (st.cfg.external_folders.len() + trash_items.len()) as f32 * 34.0,
