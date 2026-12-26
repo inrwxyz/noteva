@@ -26,7 +26,7 @@ jobs:
       - name: Verify Rust Tests & Clippy
         run: |
           cargo test
-          cargo clippy --all-targets
+          cargo clippy --all-targets -- -D warnings
 
       - name: Build Release Binary & Inno Setup Installer
         shell: pwsh
@@ -37,7 +37,7 @@ jobs:
           $ver = '${{ github.ref_name }}'.TrimStart('v')
           if ([string]::IsNullOrWhiteSpace($ver)) {
             $cargo = Get-Content Cargo.toml -Raw
-            if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.1.0' }
+            if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.2.0' }
           }
 
           if (Test-Path dist) { Remove-Item -Recurse -Force dist }
@@ -77,15 +77,11 @@ jobs:
           ### Downloads
           - **Windows Installer:** `Noteva-__VER__-Setup.exe` (native Rust, Win32, Direct2D, and DirectWrite)
 
-          ### Highlights
-          - **Rich Markdown & Live Preview:** YAML properties cards with capsule tag pills, callouts, aligned tables, syntax-highlighted fenced code blocks, Mermaid diagrams (subgraphs, `LR` layouts, edge labels), interactive task checkboxes, nested-safe inline `{color:...}` tags with an 8-color picker, and inline Live Preview editing with `Cascadia Mono` syntax tinting.
-          - **Editor Toolbar & Note Actions:** Collapsible inline formatting strip, `Write / Live / Read` selector, `⋮` note menu (`Open Local Graph`, `Backlinks`, `Outgoing Links`, `Outline`, `Add to Book...`, `Add to Canvas`, `Copy File Path`, `Show in Folder`, `Rename`, `Delete`), smart autocomplete (`/`, `#`, `[[`, `![[`), and side-panel `Info | Links | Outline` tabs.
-          - **Interactive Graph:** `Local`, `Book`, and `All` scopes with deterministic force-relaxed layout, clean wikilink parsing (skips frontmatter, fenced blocks, and inline code), custom query color groups (`tag:`, `path:`, keywords), `Forces -> Link Dist`, link arrows, orphan toggle, and node sizing.
-          - **Spatial Canvas:** Persistent card-and-arrow boards (`canvas.json` and named `canvases/<slug>.json`), bidirectional Markdown file linking (`+ Note`, `MD` badge, `Open`, `Create .md from Card`), corner resize grips, pan/zoom/grid-snap, right-click menus, and a guided empty state.
-          - **Books, Folders & Chat Mode:** Non-destructive document bundling into books, multi-select bundle creation, linked external Markdown folders with duplicate protection, clean `.noteva-done.json` Draft/Done sidecar state, offline Chat Mode with companion states, deeper Graphite matte theme, and color emoji support.
-          - **Quality & Testing:** Added core integration harness (`tests/core_harness.rs`) and headless Direct2D Golden UI Harness (17 verified baselines).
-
-          *Note: Privacy-first optional local LLM support is planned for a future update.*
+          ### What's New in __TAG__
+          - **Matte Metal Theme & New Icon:** Default `Matte Metal` theme with dark brushed-metal styling and subtle upper-corner highlights, plus a borderless, metadata-free notes icon (`assets/logo.png`, `assets/icon.ico`).
+          - **Optional Local AI (Loopback Only):** Off by default. Connects only to `127.0.0.1` / `localhost` / `::1` over plain TCP with no cloud APIs or bundled weights. Adds a right-side `AI` panel tab (`Organize`, `Summary`, `Translate` across 12 target languages including Bengali and Hindi), `Fast` / `Think` / `Deep` modes with `num_predict` and `done_reason` guards, live progress status, side-by-side `Compare` view with button icons, optional Ollama auto-start, Stop Ollama, and one-click Windows setup via `winget`.
+          - **Editor & Chat Mode:** Single-border offline Chat Mode composer with shared Thinking status pill, task checkbox normalization (`* [ ]` to `- [ ]`), and non-Latin script skipping under Latin Windows spellcheck dictionaries.
+          - **Quality & Testing:** Resolved all 51 Clippy warnings with zero lint suppressions (`cargo clippy --all-targets -- -D warnings`). 42 unit & integration tests and 26 verified Direct2D Golden UI Harness baselines.
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
           $existing = gh release view $tag --json tagName 2>$null
